@@ -142,7 +142,7 @@ def parse_file(content: str, filename: str, db: Session, raw_bytes: bytes | None
 
         db_events = []
         for e in good_events:
-            status = event_parse_status if needs_review else e.get("parse_status", "ok")
+            status = event_parse_status if needs_review else e.get("parse_status", "complete")
             db_events.append(Event(
                 run_id=e.get("run_id", run_id),
                 timestamp=e.get("timestamp"),

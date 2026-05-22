@@ -102,6 +102,8 @@ def compute_summary(db: Session, run_id: str) -> dict:
         parameters=",".join(parameters),
         time_start=sorted_ts_raw[0] if sorted_ts_raw else None,
         time_end=sorted_ts_raw[-1] if sorted_ts_raw else None,
+        cadence_ms=cadence_ms,
+        cadence_type=cadence_type,
     )
 
     existing = db.query(RunSummary).filter(RunSummary.run_id == run_id).first()
@@ -131,7 +133,6 @@ def compute_summary(db: Session, run_id: str) -> dict:
             "start": sorted_ts_raw[0] if sorted_ts_raw else "",
             "end": sorted_ts_raw[-1] if sorted_ts_raw else "",
         },
-        "equipmentIds": tool_ids,
         "runIds": [run_id],
         "cadence": {
             "medianIntervalMs": cadence_ms,

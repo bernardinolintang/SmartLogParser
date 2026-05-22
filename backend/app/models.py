@@ -120,3 +120,5 @@ class RunSummary(Base):
     parameters = Column(Text)
     time_start = Column(String)
     time_end = Column(String)
+    cadence_ms = Column(Float)
+    cadence_type = Column(String)

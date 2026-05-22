@@ -118,7 +118,7 @@ def _fill_defaults(e: dict) -> None:
             e[field] = _SENTINEL
     e.setdefault("event_type", "PARAMETER_READING")
     e.setdefault("severity", "info")
-    e.setdefault("parse_status", "ok")
+    e.setdefault("parse_status", "complete")
     e.setdefault("timestamp", "")
     e.setdefault("recipe_name", "")
     e.setdefault("recipe_step", "")
