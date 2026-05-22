@@ -20,13 +20,15 @@ import ParameterTrends from '@/components/ParameterTrends';
 import RecipeTimeline from '@/components/RecipeTimeline';
 import GoldenRunCompare from '@/components/GoldenRunCompare';
 import ToolHealthDashboard from '@/components/ToolHealthDashboard';
-import StreamingMonitor from '@/components/StreamingMonitor';
+import StreamingPage from '@/components/StreamingPage';
 import RawLogViewer from '@/components/RawLogViewer';
 import ArchitectureDiagram from '@/components/ArchitectureDiagram';
 import UploadHistory, { saveToHistory, loadHistory } from '@/components/UploadHistory';
 import ProfilePage from '@/components/ProfilePage';
 import { useStreaming } from '@/contexts/StreamingContext';
-import type { ParseResult } from '@/lib/logParser';
+import type { ParseResult, ParsedEvent } from '@/lib/logParser';
+
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8001';
 
 type Tab = 'upload' | 'overview' | 'table' | 'analytics' | 'trends' | 'timeline' | 'alarms' | 'anomaly' | 'golden' | 'health' | 'streaming' | 'raw' | 'report' | 'compare' | 'architecture' | 'history' | 'profile';
 
@@ -50,6 +52,74 @@ const Index = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [historyCount, setHistoryCount] = useState(() => loadHistory().length);
   const { streaming, mode, totalServerEvents, streamEvents } = useStreaming();
+
+  /**
+   * Load a streaming run from the backend into the dashboard tabs.
+   * Fetches all events for the run_id and builds a ParseResult so every
+   * tab (Overview, Data, Analytics, etc.) can display them concurrently.
+   */
+  const handleLoadRun = useCallback(async (runId: string) => {
+    try {
+      const [eventsRes, summaryRes] = await Promise.all([
+        fetch(`${API_BASE}/api/runs/${runId}/events`, { signal: AbortSignal.timeout(8000) }),
+        fetch(`${API_BASE}/api/runs/${runId}/summary`, { signal: AbortSignal.timeout(8000) }),
+      ]);
+      if (!eventsRes.ok || !summaryRes.ok) return;
+
+      const rawEvents: Record<string, unknown>[] = await eventsRes.json();
+      const summary: Record<string, unknown> = await summaryRes.json();
+
+      const events: ParsedEvent[] = rawEvents.map(r => ({
+        timestamp: String(r.timestamp ?? ''),
+        fab_id: String(r.fab_id ?? ''),
+        tool_id: String(r.tool_id ?? ''),
+        chamber_id: String(r.chamber_id ?? ''),
+        recipe_name: String(r.recipe_name ?? ''),
+        recipe_step: String(r.recipe_step ?? ''),
+        event_type: (r.event_type as ParsedEvent['event_type']) ?? 'sensor',
+        parameter: String(r.parameter ?? ''),
+        value: String(r.value ?? ''),
+        unit: r.unit ? String(r.unit) : undefined,
+        alarm_code: r.alarm_code ? String(r.alarm_code) : undefined,
+        run_id: String(r.run_id ?? runId),
+        lot_id: r.lot_id ? String(r.lot_id) : undefined,
+        wafer_id: r.wafer_id ? String(r.wafer_id) : undefined,
+        severity: (r.severity as ParsedEvent['severity']) ?? 'info',
+        equipment_id: String(r.tool_id ?? ''),
+      }));
+
+      const timestamps = events.map(e => e.timestamp).filter(Boolean).sort();
+      const parseResult: ParseResult = {
+        run_id: runId,
+        format: 'csv',
+        events,
+        rawContent: '',
+        rawPreview: '',
+        total_events: Number(summary.total_events ?? events.length),
+        alarm_count: Number(summary.alarm_count ?? 0),
+        warning_count: Number(summary.warning_count ?? 0),
+        summary: {
+          totalEvents: events.length,
+          equipmentIds: [...new Set(events.map(e => e.tool_id))],
+          parameters: [...new Set(events.map(e => e.parameter))],
+          timeRange: { start: timestamps[0] ?? '', end: timestamps[timestamps.length - 1] ?? '' },
+          alarms: events.filter(e => e.severity === 'alarm' || e.severity === 'critical').length,
+          warnings: events.filter(e => e.severity === 'warning').length,
+          fabIds: [...new Set(events.map(e => e.fab_id))],
+          toolIds: [...new Set(events.map(e => e.tool_id))],
+          chamberIds: [...new Set(events.map(e => e.chamber_id))],
+          recipeNames: [...new Set(events.map(e => e.recipe_name).filter(Boolean))],
+          runIds: [...new Set(events.map(e => e.run_id))],
+        },
+      };
+
+      setResult(parseResult);
+      setFileName(`Live stream — ${runId}`);
+      setActiveTab('overview');
+    } catch {
+      // silently fail — backend may not be ready yet
+    }
+  }, []);
 
   const handleParsed = useCallback((r: ParseResult, name: string) => {
     setResult(r);
@@ -434,63 +504,8 @@ const Index = () => {
               </motion.div>
             )}
             {activeTab === 'streaming' && (
-              <motion.div key="streaming" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                <div>
-                  <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                    <Radio className="w-5 h-5 text-primary animate-pulse" />
-                    Streaming Monitor
-                  </h2>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Real-time log ingestion from fab storage (Elasticsearch) or simulated tool telemetry.
-                  </p>
-                </div>
-                {/* Industrial Sync Component */}
-                <div className="p-6 border border-primary/20 rounded-xl bg-card/40 backdrop-blur-md shadow-glow-sm">
-                  <div className="flex items-center gap-3 mb-4">
-                    <div className="p-2 rounded-lg bg-primary/10">
-                      <Radio className="w-5 h-5 text-primary animate-pulse" />
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-bold">Industrial Fab Ingestion</h3>
-                      <p className="text-xs text-muted-foreground">Pull raw telemetry from Elasticsearch (Simulated Fab Storage)</p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <input
-                      id="sync-tool-id"
-                      type="text"
-                      defaultValue="ETCH_01"
-                      placeholder="Tool ID (e.g. ETCH_01)"
-                      className="px-3 py-2 bg-background border border-border rounded-lg text-xs font-mono text-foreground focus:ring-1 focus:ring-primary outline-none w-40"
-                    />
-                    <button 
-                      onClick={async () => {
-                        const btn = document.getElementById('sync-btn');
-                        const input = document.getElementById('sync-tool-id') as HTMLInputElement;
-                        const toolId = input?.value?.trim() || 'ETCH_01';
-                        const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8001';
-                        if (btn) btn.innerText = 'Syncing...';
-                        try {
-                          const res = await fetch(`${apiBase}/api/ingest/sync/${encodeURIComponent(toolId)}`, { method: 'POST' });
-                          const data = await res.json();
-                          alert(data.status);
-                        } catch {
-                          alert('Sync Failed. Check if Backend & Elastic are running.');
-                        } finally {
-                          if (btn) btn.innerText = 'Sync from Fab Storage';
-                        }
-                      }}
-                      id="sync-btn"
-                      className="px-6 py-2.5 bg-primary text-primary-foreground rounded-lg font-bold text-sm hover:opacity-90 transition-all shadow-glow-primary"
-                    >
-                      Sync from Fab Storage
-                    </button>
-                  </div>
-                </div>
-
-                {/* Original Streaming Monitor */}
-                <StreamingMonitor />
+              <motion.div key="streaming" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                <StreamingPage onLoadRun={handleLoadRun} />
               </motion.div>
             )}
 

@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { generateStreamEvent, type ParsedEvent } from "@/lib/logParser";
 import { isBackendAvailable, streamAppend, streamFinish, streamStart } from "@/lib/api";
 import { toast } from "@/hooks/use-toast";
+
+const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8001";
 
 export interface StreamEvent {
   timestamp: string;
@@ -12,12 +13,14 @@ export interface StreamEvent {
   unit?: string;
   severity: string;
   alarm_code?: string;
+  parse_status?: string;
 }
 
 type StreamMode = "checking" | "backend" | "simulation";
 
 type StartOptions = {
   speed?: number;
+  isSimulation?: boolean;
 };
 
 type StreamingContextValue = {
@@ -25,6 +28,8 @@ type StreamingContextValue = {
   streamEvents: StreamEvent[];
   speed: number;
   mode: StreamMode;
+  isSimulation: boolean;
+  setIsSimulation: (v: boolean) => void;
   backendRunId: string | null;
   totalServerEvents: number;
   serverAlarms: number;
@@ -40,6 +45,7 @@ type StreamingContextValue = {
 
 const StreamingContext = createContext<StreamingContextValue | null>(null);
 
+// ── Fake data generator (simulation only) ────────────────────────────────────
 function generateLine(): { event: StreamEvent; raw: string } {
   const tools = ["ETCH_TOOL_01", "DEP_TOOL_01", "EUV_SCAN_01"];
   const chambers = ["CH_A", "CH_B"];
@@ -61,11 +67,34 @@ function generateLine(): { event: StreamEvent; raw: string } {
   const ts = new Date().toISOString();
   const alarmCode = isAlarm ? `ALM_${param.toUpperCase()}_OOR` : undefined;
   const raw = `${ts},${tool},${ch},PARAMETER_READING,${param},${val},${r.unit},${alarmCode || ""},${sev},`;
-
   return {
     event: { timestamp: ts, tool_id: tool, chamber_id: ch, parameter: param, value: val, unit: r.unit, severity: sev, alarm_code: alarmCode },
     raw,
   };
+}
+
+// ── Fetch parsed events for a streaming run from the backend ─────────────────
+async function fetchBackendEvents(runId: string): Promise<StreamEvent[]> {
+  try {
+    const res = await fetch(`${API_BASE}/api/runs/${runId}/events`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return [];
+    const rows: Record<string, unknown>[] = await res.json();
+    return rows.map(r => ({
+      timestamp: String(r.timestamp ?? ""),
+      tool_id: String(r.tool_id ?? ""),
+      chamber_id: String(r.chamber_id ?? ""),
+      parameter: String(r.parameter ?? ""),
+      value: String(r.value ?? ""),
+      unit: r.unit ? String(r.unit) : undefined,
+      severity: String(r.severity ?? "info"),
+      alarm_code: r.alarm_code ? String(r.alarm_code) : undefined,
+      parse_status: r.parse_status ? String(r.parse_status) : undefined,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export function StreamingProvider({ children }: { children: React.ReactNode }) {
@@ -73,66 +102,67 @@ export function StreamingProvider({ children }: { children: React.ReactNode }) {
   const [streamEvents, setStreamEvents] = useState<StreamEvent[]>([]);
   const [speed, setSpeed] = useState(1000);
   const [mode, setMode] = useState<StreamMode>("checking");
+  const [isSimulation, setIsSimulation] = useState(true);
   const [backendRunId, setBackendRunId] = useState<string | null>(null);
   const [totalServerEvents, setTotalServerEvents] = useState(0);
   const [serverAlarms, setServerAlarms] = useState(0);
   const [serverWarnings, setServerWarnings] = useState(0);
 
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const batchLinesRef = useRef<string[]>([]);
   const backendRunIdRef = useRef<string | null>(null);
   const modeRef = useRef<StreamMode>("checking");
+  const seenEventCountRef = useRef(0);
 
   useEffect(() => {
-    isBackendAvailable().then((ok) => setMode(ok ? "backend" : "simulation"));
+    isBackendAvailable().then((ok) => {
+      setMode(ok ? "backend" : "simulation");
+      // Default to simulation when no backend; live mode only when backend available
+      if (!ok) setIsSimulation(true);
+    });
   }, []);
 
-  useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
+  useEffect(() => { modeRef.current = mode; }, [mode]);
+  useEffect(() => { backendRunIdRef.current = backendRunId; }, [backendRunId]);
 
-  useEffect(() => {
-    backendRunIdRef.current = backendRunId;
-  }, [backendRunId]);
-
-  const clearTimer = useCallback(() => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    intervalRef.current = null;
+  const clearTimers = useCallback(() => {
+    if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null; }
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
   }, []);
 
   const stopStream = useCallback(async () => {
     if (!streaming) return;
     setStreaming(false);
-    clearTimer();
+    clearTimers();
 
     const runId = backendRunIdRef.current;
     const currentMode = modeRef.current;
     if (runId && currentMode === "backend") {
-      try {
-        await streamFinish(runId);
-      } catch {
-        // best effort
-      }
+      try { await streamFinish(runId); } catch { /* best effort */ }
     }
     setBackendRunId(null);
+    seenEventCountRef.current = 0;
 
     toast({
       title: "Streaming finished",
-      description: runId ? `Run ${runId} is complete.` : "Simulation stream stopped.",
+      description: runId ? `Run ${runId} saved to database.` : "Simulation stopped.",
     });
-  }, [clearTimer, streaming]);
+  }, [clearTimers, streaming]);
 
   const startStream = useCallback(
     async (opts?: StartOptions) => {
       const nextSpeed = opts?.speed ?? speed;
-      setSpeed(nextSpeed);
+      const useSimulation = opts?.isSimulation ?? isSimulation;
 
+      setSpeed(nextSpeed);
       setStreaming(true);
       setStreamEvents([]);
       setTotalServerEvents(0);
       setServerAlarms(0);
       setServerWarnings(0);
       batchLinesRef.current = [];
+      seenEventCountRef.current = 0;
 
       let runId: string | null = null;
       if (modeRef.current === "backend") {
@@ -145,41 +175,63 @@ export function StreamingProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      clearTimer();
-      intervalRef.current = setInterval(async () => {
-        const { event, raw } = generateLine();
+      clearTimers();
 
-        setStreamEvents((prev) => [...prev, event].slice(-200));
+      if (useSimulation || modeRef.current !== "backend") {
+        // ── SIMULATION MODE: generate fake lines and optionally push to backend ─
+        intervalRef.current = setInterval(async () => {
+          const { event, raw } = generateLine();
+          setStreamEvents((prev) => [...prev, event].slice(-200));
 
-        if (runId) {
-          batchLinesRef.current.push(raw);
-          if (batchLinesRef.current.length >= 3) {
-            const header = "timestamp,tool_id,chamber_id,event_type,parameter,value,unit,alarm_code,severity,message";
-            const payload = [header, ...batchLinesRef.current.splice(0)].join("\n");
-            try {
-              const resp = await streamAppend(runId, payload);
-              setTotalServerEvents(resp.total_events);
-              if (resp.alarm_count !== undefined) setServerAlarms(resp.alarm_count);
-              if (resp.warning_count !== undefined) setServerWarnings(resp.warning_count);
-            } catch {
-              // batch dropped, continue streaming
+          if (runId) {
+            batchLinesRef.current.push(raw);
+            if (batchLinesRef.current.length >= 3) {
+              const header = "timestamp,tool_id,chamber_id,event_type,parameter,value,unit,alarm_code,severity,message";
+              const payload = [header, ...batchLinesRef.current.splice(0)].join("\n");
+              try {
+                const resp = await streamAppend(runId, payload);
+                setTotalServerEvents(resp.total_events);
+                if (resp.alarm_count !== undefined) setServerAlarms(resp.alarm_count);
+                if (resp.warning_count !== undefined) setServerWarnings(resp.warning_count);
+              } catch { /* batch dropped */ }
             }
           }
-        }
+        }, nextSpeed);
+      } else {
+        // ── LIVE MODE: wait for real tool to push; poll backend for parsed events ─
+        // Poll every 3 seconds and show the backend's PARSED events in the monitor
+        pollRef.current = setInterval(async () => {
+          const currentRunId = backendRunIdRef.current;
+          if (!currentRunId) return;
+          try {
+            // fetch run summary for counts
+            const summaryRes = await fetch(`${API_BASE}/api/runs/${currentRunId}/summary`, {
+              signal: AbortSignal.timeout(4000),
+            });
+            if (summaryRes.ok) {
+              const s: Record<string, unknown> = await summaryRes.json();
+              const total = Number(s.total_events ?? 0);
+              setTotalServerEvents(total);
+              setServerAlarms(Number(s.alarm_count ?? 0));
+              setServerWarnings(Number(s.warning_count ?? 0));
 
-        // Keep parity with old component's callback behavior by generating a parsed event
-        // (Consumers can build dashboards off this if desired in future).
-        generateStreamEvent(event.tool_id, event.chamber_id, "", "", runId || "SIM");
-      }, nextSpeed);
+              // Only fetch events when new ones have arrived
+              if (total > seenEventCountRef.current) {
+                const events = await fetchBackendEvents(currentRunId);
+                if (events.length > 0) {
+                  setStreamEvents(events.slice(-200));
+                  seenEventCountRef.current = events.length;
+                }
+              }
+            }
+          } catch { /* poll failed, retry next tick */ }
+        }, 3000);
+      }
     },
-    [clearTimer, speed],
+    [clearTimers, speed, isSimulation],
   );
 
-  useEffect(() => {
-    return () => {
-      clearTimer();
-    };
-  }, [clearTimer]);
+  useEffect(() => { return () => { clearTimers(); }; }, [clearTimers]);
 
   const localAlarms = useMemo(
     () => streamEvents.filter((e) => e.severity === "alarm" || e.severity === "critical").length,
@@ -191,37 +243,16 @@ export function StreamingProvider({ children }: { children: React.ReactNode }) {
 
   const value: StreamingContextValue = useMemo(
     () => ({
-      streaming,
-      streamEvents,
-      speed,
-      mode,
-      backendRunId,
-      totalServerEvents,
-      serverAlarms,
-      serverWarnings,
-      localAlarms,
-      localWarnings,
-      alarmCount,
-      warningCount,
-      startStream,
-      stopStream,
-      setSpeed,
+      streaming, streamEvents, speed, mode, isSimulation, setIsSimulation,
+      backendRunId, totalServerEvents, serverAlarms, serverWarnings,
+      localAlarms, localWarnings, alarmCount, warningCount,
+      startStream, stopStream, setSpeed,
     }),
     [
-      streaming,
-      streamEvents,
-      speed,
-      mode,
-      backendRunId,
-      totalServerEvents,
-      serverAlarms,
-      serverWarnings,
-      localAlarms,
-      localWarnings,
-      alarmCount,
-      warningCount,
-      startStream,
-      stopStream,
+      streaming, streamEvents, speed, mode, isSimulation,
+      backendRunId, totalServerEvents, serverAlarms, serverWarnings,
+      localAlarms, localWarnings, alarmCount, warningCount,
+      startStream, stopStream,
     ],
   );
 
@@ -233,4 +264,3 @@ export function useStreaming() {
   if (!ctx) throw new Error("useStreaming must be used within StreamingProvider");
   return ctx;
 }
-
