@@ -85,6 +85,7 @@ const Index = () => {
         lot_id: r.lot_id ? String(r.lot_id) : undefined,
         wafer_id: r.wafer_id ? String(r.wafer_id) : undefined,
         severity: (r.severity as ParsedEvent['severity']) ?? 'info',
+        message: r.message ? String(r.message) : undefined,
         equipment_id: String(r.tool_id ?? ''),
       }));
 

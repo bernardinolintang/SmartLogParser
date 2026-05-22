@@ -18,6 +18,7 @@ export interface ParsedEvent {
   lot_id?: string;
   wafer_id?: string;
   severity?: 'info' | 'warning' | 'alarm' | 'critical';
+  message?: string;
   // Keep legacy compat
   equipment_id: string;
   step_id?: string;
