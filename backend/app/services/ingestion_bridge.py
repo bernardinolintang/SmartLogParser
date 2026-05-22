@@ -19,9 +19,10 @@ def _extract_content(log: dict) -> str:
 def bridge_elastic_to_parser(tool_id: str):
     raw_logs = pull_logs_from_elastic(tool_id)
     if not raw_logs:
-        return {"status": "No new logs to bridge"}
+        return {"status": "No new logs to bridge", "run_ids": []}
 
     processed_count = 0
+    run_ids: list[str] = []
     db = SessionLocal()
 
     try:
@@ -33,6 +34,9 @@ def bridge_elastic_to_parser(tool_id: str):
                 result = parse_file(content, filename, db)
 
                 if result and len(result.get("events", [])) > 0:
+                    run_id = result.get("run_id")
+                    if run_id:
+                        run_ids.append(run_id)
                     push_event_to_splunk(result)
                     processed_count += 1
                 else:
@@ -44,4 +48,8 @@ def bridge_elastic_to_parser(tool_id: str):
     finally:
         db.close()
 
-    return {"status": f"Bridged {processed_count} logs successfully"}
+    return {
+        "status": f"Bridged {processed_count} logs successfully",
+        "run_ids": run_ids,
+        "first_run_id": run_ids[0] if run_ids else None,
+    }
