@@ -41,6 +41,7 @@ async def upload_log(file: UploadFile = File(...), db: Session = Depends(get_db)
         "total_events": result["total_events"],
         "alarm_count": result["alarm_count"],
         "warning_count": result["warning_count"],
+        "llm_enriched_count": result.get("llm_enriched_count", 0),
         "status": result["status"],
     }
 
@@ -90,5 +91,6 @@ async def parse_log_full(
         "warning_count": result["warning_count"],
         "duplicates_dropped": result["duplicates_dropped"],
         "failed_event_count": result["failed_events"],
+        "llm_enriched_count": result.get("llm_enriched_count", 0),
         "elastic": es_write,
     }

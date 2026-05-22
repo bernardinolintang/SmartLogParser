@@ -7,6 +7,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from datetime import datetime, UTC
@@ -16,7 +17,7 @@ from app.database import get_db
 from app.models import Run, Event, FailedEvent
 from app.security import sanitize_csv_value
 from app.services.summary import compute_summary
-from app.services.llm_service import parse_lines_with_llm
+from app.services.llm_service import parse_lines_with_llm, _get_client, _get_provider
 from app.services.normalization import normalize_events
 from app.services.validation import validate_events
 from app.services.anomaly_service import detect_anomalies_for_run
@@ -355,3 +356,115 @@ def retry_failed_events(run_id: str, db: Session = Depends(get_db)):
 
     db.commit()
     return {"succeeded": succeeded, "still_failing": still_failing}
+
+
+# ---------- Cross-vendor comparison LLM analysis ----------
+
+class CompareParamItem(BaseModel):
+    parameter: str
+    avgA: float | None = None
+    avgB: float | None = None
+    diff: float | None = None
+    minA: float | None = None
+    maxA: float | None = None
+    minB: float | None = None
+    maxB: float | None = None
+    unit: str | None = None
+
+
+class CompareAnalyzeRequest(BaseModel):
+    nameA: str
+    nameB: str
+    comparisons: list[CompareParamItem]
+
+
+@router.post("/compare/analyze")
+def analyze_compare(payload: CompareAnalyzeRequest):
+    """Generate an LLM-based analysis of a cross-vendor comparison result."""
+    provider = _get_provider()
+
+    # Build a compact summary of the comparison data for the prompt
+    flagged = [c for c in payload.comparisons if c.diff is not None and abs(c.diff) > 10]
+    ok = [c for c in payload.comparisons if c.diff is not None and abs(c.diff) <= 10]
+    missing = [c for c in payload.comparisons if c.diff is None]
+
+    rows = []
+    for c in sorted(payload.comparisons, key=lambda x: abs(x.diff or 0), reverse=True)[:20]:
+        a_str = f"{c.avgA:.3f}" if c.avgA is not None else "N/A"
+        b_str = f"{c.avgB:.3f}" if c.avgB is not None else "N/A"
+        diff_str = f"{c.diff:+.1f}%" if c.diff is not None else "missing"
+        unit_str = f" {c.unit}" if c.unit else ""
+        rows.append(f"  {c.parameter}: A={a_str}{unit_str}, B={b_str}{unit_str}, Δ={diff_str}")
+
+    table_text = "\n".join(rows) if rows else "  (no numeric parameters)"
+
+    system_prompt = (
+        "You are a semiconductor process engineer with deep expertise in fab equipment analysis. "
+        "You analyze parameter comparison data between two equipment logs and provide actionable insights. "
+        "Be concise, specific, and practical. Use engineering terminology appropriately. "
+        "Focus on what matters for yield, reliability, and process control."
+    )
+
+    user_prompt = f"""Analyze this cross-vendor equipment log comparison:
+
+Log A: {payload.nameA}
+Log B: {payload.nameB}
+
+Parameter comparison (top deviations shown first):
+{table_text}
+
+Summary: {len(flagged)} parameters with >10% deviation, {len(ok)} within tolerance, {len(missing)} missing from one log.
+
+Provide a structured analysis with these sections:
+1. OVERALL VERDICT: Which log/tool shows better process stability and why (2-3 sentences)
+2. KEY FINDINGS: 3-5 bullet points on the most significant parameter differences and what they indicate
+3. RECOMMENDATION: Which tool/log should be preferred and under what conditions
+4. RISK FLAGS: Any parameters that suggest process drift, calibration issues, or maintenance needs
+
+Keep the total response under 350 words. Be direct and actionable."""
+
+    try:
+        if provider == "groq":
+            client = _get_client()
+            if client is None:
+                raise HTTPException(status_code=503, detail="LLM not configured")
+            response = client.chat.completions.create(
+                model=settings.llm_model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.3,
+                max_tokens=600,
+            )
+            analysis_text = response.choices[0].message.content.strip()
+        elif provider == "ollama":
+            import requests as req
+            resp = req.post(
+                f"{settings.ollama_url}/api/chat",
+                json={
+                    "model": settings.llm_model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "stream": False,
+                },
+                timeout=60,
+            )
+            resp.raise_for_status()
+            analysis_text = resp.json()["message"]["content"].strip()
+        else:
+            raise HTTPException(status_code=503, detail="No LLM provider configured")
+
+        return {
+            "analysis": analysis_text,
+            "flagged_count": len(flagged),
+            "ok_count": len(ok),
+            "missing_count": len(missing),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"LLM analysis failed: {exc}") from exc

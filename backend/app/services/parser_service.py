@@ -174,6 +174,7 @@ def parse_file(content: str, filename: str, db: Session, raw_bytes: bytes | None
 
         alarm_count = sum(1 for e in db_events if e.severity in ("alarm", "critical"))
         warning_count = sum(1 for e in db_events if e.severity == "warning")
+        llm_enriched_count = sum(1 for e in db_events if e.parse_status == "llm")
 
         run.status = "completed"
         run.total_events = len(db_events)
@@ -226,6 +227,7 @@ def parse_file(content: str, filename: str, db: Session, raw_bytes: bytes | None
             "warning_count": warning_count,
             "duplicates_dropped": dropped_duplicates,
             "failed_events": len(failed_records),
+            "llm_enriched_count": llm_enriched_count,
             "status": "completed",
         }
 
