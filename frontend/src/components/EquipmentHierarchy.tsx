@@ -53,27 +53,27 @@ export default function EquipmentHierarchy({ events, filter, onFilterChange }: E
         <div key={fabId}>
           <button
             onClick={() => toggle(fabId)}
-            className="flex items-center gap-1.5 w-full px-2 py-1 text-xs text-muted-foreground hover:text-foreground rounded transition-colors"
+            className="flex items-center gap-1.5 w-full px-2 py-1 text-xs text-muted-foreground hover:text-foreground rounded transition-colors min-w-0"
           >
-            {expanded[fabId] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-            <Factory className="w-3 h-3 text-primary" />
-            <span className="font-medium">{fabId}</span>
+            {expanded[fabId] ? <ChevronDown className="w-3 h-3 flex-shrink-0" /> : <ChevronRight className="w-3 h-3 flex-shrink-0" />}
+            <Factory className="w-3 h-3 text-primary flex-shrink-0" />
+            <span className="font-medium truncate">{fabId}</span>
           </button>
 
           {expanded[fabId] && Object.entries(tools).map(([toolId, chambers]) => {
             const toolKey = `${fabId}/${toolId}`;
             const toolActive = filter.tool_id === toolId && !filter.chamber_id;
             return (
-              <div key={toolId} className="ml-3">
+              <div key={toolId} className="ml-2">
                 <button
                   onClick={() => toggle(toolKey)}
-                  className="flex items-center gap-1.5 w-full px-2 py-1 text-xs rounded transition-colors group"
+                  className="flex items-center gap-1.5 w-full px-2 py-1 text-xs rounded transition-colors group min-w-0"
                 >
-                  {expanded[toolKey] ? <ChevronDown className="w-3 h-3 text-muted-foreground" /> : <ChevronRight className="w-3 h-3 text-muted-foreground" />}
-                  <Cpu className="w-3 h-3 text-info" />
-                  <span className={`font-mono ${toolActive ? 'text-primary font-semibold' : 'text-foreground'}`}>{toolId}</span>
+                  {expanded[toolKey] ? <ChevronDown className="w-3 h-3 text-muted-foreground flex-shrink-0" /> : <ChevronRight className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
+                  <Cpu className="w-3 h-3 text-info flex-shrink-0" />
+                  <span className={`font-mono truncate min-w-0 ${toolActive ? 'text-primary font-semibold' : 'text-foreground'}`}>{toolId}</span>
                   <Filter
-                    className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 ml-auto"
+                    className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 ml-auto flex-shrink-0"
                     onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId }); }}
                   />
                 </button>
@@ -82,16 +82,16 @@ export default function EquipmentHierarchy({ events, filter, onFilterChange }: E
                   const chKey = `${toolKey}/${chId}`;
                   const chActive = filter.tool_id === toolId && filter.chamber_id === chId && !filter.recipe_name;
                   return (
-                    <div key={chId} className="ml-4">
+                    <div key={chId} className="ml-3">
                       <button
                         onClick={() => toggle(chKey)}
-                        className="flex items-center gap-1.5 w-full px-2 py-1 text-xs rounded transition-colors group"
+                        className="flex items-center gap-1.5 w-full px-2 py-1 text-xs rounded transition-colors group min-w-0"
                       >
-                        {expanded[chKey] ? <ChevronDown className="w-3 h-3 text-muted-foreground" /> : <ChevronRight className="w-3 h-3 text-muted-foreground" />}
-                        <Box className="w-3 h-3 text-warning" />
-                        <span className={`font-mono ${chActive ? 'text-primary font-semibold' : 'text-foreground'}`}>{chId}</span>
+                        {expanded[chKey] ? <ChevronDown className="w-3 h-3 text-muted-foreground flex-shrink-0" /> : <ChevronRight className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
+                        <Box className="w-3 h-3 text-warning flex-shrink-0" />
+                        <span className={`font-mono truncate min-w-0 ${chActive ? 'text-primary font-semibold' : 'text-foreground'}`}>{chId}</span>
                         <Filter
-                          className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 ml-auto"
+                          className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 ml-auto flex-shrink-0"
                           onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId, chamber_id: chId }); }}
                         />
                       </button>
@@ -99,14 +99,14 @@ export default function EquipmentHierarchy({ events, filter, onFilterChange }: E
                       {expanded[chKey] && Object.entries(recipes).map(([recipe, steps]) => {
                         const recKey = `${chKey}/${recipe}`;
                         return (
-                          <div key={recipe} className="ml-4">
+                          <div key={recipe} className="ml-3">
                             <button
                               onClick={() => toggle(recKey)}
-                              className="flex items-center gap-1.5 w-full px-2 py-1 text-xs rounded transition-colors group"
+                              className="flex items-center gap-1.5 w-full px-2 py-1 text-xs rounded transition-colors group min-w-0"
                             >
-                              {expanded[recKey] ? <ChevronDown className="w-3 h-3 text-muted-foreground" /> : <ChevronRight className="w-3 h-3 text-muted-foreground" />}
-                              <BookOpen className="w-3 h-3 text-success" />
-                              <span className={`font-mono text-[11px] truncate ${filter.recipe_name === recipe ? 'text-primary font-semibold' : 'text-foreground'}`}>{recipe || '(unnamed)'}</span>
+                              {expanded[recKey] ? <ChevronDown className="w-3 h-3 text-muted-foreground flex-shrink-0" /> : <ChevronRight className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
+                              <BookOpen className="w-3 h-3 text-success flex-shrink-0" />
+                              <span className={`font-mono text-[11px] truncate min-w-0 ${filter.recipe_name === recipe ? 'text-primary font-semibold' : 'text-foreground'}`}>{recipe || '(unnamed)'}</span>
                               <Filter
                                 className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 ml-auto flex-shrink-0"
                                 onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId, chamber_id: chId, recipe_name: recipe }); }}
@@ -117,12 +117,12 @@ export default function EquipmentHierarchy({ events, filter, onFilterChange }: E
                               <button
                                 key={step}
                                 onClick={() => onFilterChange({ tool_id: toolId, chamber_id: chId, recipe_name: recipe, recipe_step: step })}
-                                className={`flex items-center gap-1.5 ml-4 px-2 py-1 text-[11px] rounded transition-colors w-full ${
+                                className={`flex items-center gap-1.5 ml-3 px-2 py-1 text-[11px] rounded transition-colors w-full min-w-0 ${
                                   filter.recipe_step === step && filter.recipe_name === recipe ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:text-foreground'
                                 }`}
                               >
-                                <Layers className="w-3 h-3" />
-                                <span className="truncate">{step}</span>
+                                <Layers className="w-3 h-3 flex-shrink-0" />
+                                <span className="truncate min-w-0">{step}</span>
                               </button>
                             ))}
                           </div>

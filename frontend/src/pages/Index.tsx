@@ -181,11 +181,11 @@ const Index = () => {
   const groups = ['Ingest', 'Monitor', 'Analyze', 'Investigate', 'Tools'];
 
   return (
-    <div className="min-h-screen bg-background grid-bg flex">
+    <div className="h-screen bg-background grid-bg flex overflow-hidden">
       <div className="scanline fixed inset-0 pointer-events-none z-50" />
 
       {/* Sidebar */}
-      <aside className={`${sidebarOpen ? 'w-56' : 'w-0'} flex-shrink-0 border-r border-border bg-card/60 backdrop-blur-lg transition-all duration-300 overflow-hidden z-30 fixed lg:relative h-screen flex flex-col`}>
+      <aside className={`${sidebarOpen ? 'w-56' : 'w-0'} flex-shrink-0 border-r border-border bg-card/60 backdrop-blur-lg transition-all duration-300 overflow-hidden z-30 fixed lg:relative lg:h-full h-screen flex flex-col`}>
         <div className="flex-shrink-0 flex items-center gap-2 px-3 py-4 border-b border-border">
           <div className="p-1.5 rounded-lg bg-primary/10 glow-primary">
             <Cpu className="w-4 h-4 text-primary" />
@@ -197,7 +197,7 @@ const Index = () => {
         </div>
 
         {/* Nav tabs */}
-        <nav className="py-2 overflow-y-auto flex-1 min-h-0">
+        <nav className="py-2 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
           {groups.map(group => {
             const groupTabs = tabs.filter(t => t.group === group);
             return (
@@ -285,10 +285,18 @@ const Index = () => {
         </div>
       </aside>
 
+      {/* Mobile overlay when sidebar open */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-background/60 backdrop-blur-sm z-20 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
       {/* Main content */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full">
         {/* Top bar */}
-        <header className="border-b border-border bg-card/60 backdrop-blur-lg sticky top-0 z-40">
+        <header className="flex-shrink-0 border-b border-border bg-card/60 backdrop-blur-lg z-40">
           <div className="px-4 py-3 flex items-center gap-3">
             <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-1.5 rounded-lg hover:bg-secondary transition-colors">
               {sidebarOpen ? <ChevronLeft className="w-4 h-4 text-muted-foreground" /> : <Menu className="w-4 h-4 text-muted-foreground" />}
@@ -339,8 +347,8 @@ const Index = () => {
         </header>
 
         {/* Content area */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 relative z-10">
-          <div className="max-w-6xl mx-auto">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 relative z-10 min-h-0">
+          <div className="max-w-6xl mx-auto w-full">
             {activeTab === 'upload' && (
               <motion.div key="upload" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
                 <div className="text-center max-w-2xl mx-auto mb-8">

@@ -306,29 +306,31 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
               : 'bg-success/10 border-success/30'
         }`}
       >
-        <div className="flex items-center gap-3">
-          {criticalCount > 0 ? (
-            <ShieldAlert className="w-6 h-6 text-destructive" />
-          ) : warningCount > 0 ? (
-            <AlertTriangle className="w-6 h-6 text-warning" />
-          ) : (
-            <CheckCircle className="w-6 h-6 text-success" />
-          )}
-          <div className="flex-1">
-            <p className="font-semibold text-foreground">
-              {data.anomaly_count === 0
-                ? 'No statistical anomalies detected'
-                : `${data.anomaly_count} anomal${data.anomaly_count === 1 ? 'y' : 'ies'} detected`}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {criticalCount > 0 && <span className="text-destructive font-medium">{criticalCount} alarm-level</span>}
-              {criticalCount > 0 && warningCount > 0 && ' · '}
-              {warningCount > 0 && <span className="text-warning font-medium">{warningCount} warnings</span>}
-              {data.anomaly_count === 0 && `${data.total_readings_analysed} readings analysed — all within 2.5σ`}
-              {data.anomaly_count > 0 && ` across ${data.total_readings_analysed} readings`}
-            </p>
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="flex items-start gap-3 flex-1 min-w-0">
+            {criticalCount > 0 ? (
+              <ShieldAlert className="w-6 h-6 text-destructive flex-shrink-0 mt-0.5" />
+            ) : warningCount > 0 ? (
+              <AlertTriangle className="w-6 h-6 text-warning flex-shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle className="w-6 h-6 text-success flex-shrink-0 mt-0.5" />
+            )}
+            <div className="min-w-0">
+              <p className="font-semibold text-foreground">
+                {data.anomaly_count === 0
+                  ? 'No statistical anomalies detected'
+                  : `${data.anomaly_count} anomal${data.anomaly_count === 1 ? 'y' : 'ies'} detected`}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {criticalCount > 0 && <span className="text-destructive font-medium">{criticalCount} alarm-level</span>}
+                {criticalCount > 0 && warningCount > 0 && ' · '}
+                {warningCount > 0 && <span className="text-warning font-medium">{warningCount} warnings</span>}
+                {data.anomaly_count === 0 && `${data.total_readings_analysed} readings analysed — all within 2.5σ`}
+                {data.anomaly_count > 0 && ` across ${data.total_readings_analysed} readings`}
+              </p>
+            </div>
           </div>
-          <div className="flex gap-3 text-right text-xs text-muted-foreground flex-wrap justify-end">
+          <div className="flex gap-3 text-right text-xs text-muted-foreground flex-wrap flex-shrink-0">
             <div>
               <p className="text-foreground font-semibold text-base">{data.z_score_anomalies}</p>
               <p>Z-score</p>
