@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import {
   Radio, Play, Square, AlertCircle, AlertTriangle,
-  Server, MonitorSmartphone, Loader2, ExternalLink, Wifi,
+  Server, MonitorSmartphone, Loader2, ExternalLink, Wifi, LayoutDashboard,
 } from 'lucide-react';
 import { useStreaming } from '@/contexts/StreamingContext';
 
@@ -21,6 +21,7 @@ export default function StreamingMonitor({ onLoadRun }: Props) {
     isSimulation,
     setIsSimulation,
     backendRunId,
+    lastCompletedRunId,
     totalServerEvents,
     alarmCount,
     warningCount,
@@ -28,6 +29,17 @@ export default function StreamingMonitor({ onLoadRun }: Props) {
     stopStream,
   } = useStreaming();
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Auto-load dashboard when stream stops and a real backend run was completed
+  const prevStreamingRef = useRef(streaming);
+  useEffect(() => {
+    const wasStreaming = prevStreamingRef.current;
+    prevStreamingRef.current = streaming;
+    if (wasStreaming && !streaming && lastCompletedRunId && onLoadRun) {
+      // Small delay so the stop animation settles before navigating
+      setTimeout(() => onLoadRun(lastCompletedRunId), 600);
+    }
+  }, [streaming, lastCompletedRunId, onLoadRun]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -146,15 +158,15 @@ export default function StreamingMonitor({ onLoadRun }: Props) {
             <span className="font-mono text-primary font-bold">{backendRunId}</span>
           </div>
         )}
-        {/* Load into Dashboard button */}
-        {backendRunId && onLoadRun && (
+        {/* Open in Dashboard — visible while streaming and after stop */}
+        {(backendRunId || lastCompletedRunId) && onLoadRun && (
           <button
-            onClick={() => onLoadRun(backendRunId)}
+            onClick={() => onLoadRun((backendRunId ?? lastCompletedRunId)!)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-success/15 text-success border border-success/30 hover:bg-success/25 transition-colors"
             title="Load this streaming run into the Overview, Data, and Analytics tabs"
           >
-            <ExternalLink className="w-3 h-3" />
-            Open in Dashboard
+            {streaming ? <ExternalLink className="w-3 h-3" /> : <LayoutDashboard className="w-3 h-3" />}
+            {streaming ? 'Open in Dashboard' : 'View Parsed Results'}
           </button>
         )}
       </div>

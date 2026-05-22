@@ -31,6 +31,7 @@ type StreamingContextValue = {
   isSimulation: boolean;
   setIsSimulation: (v: boolean) => void;
   backendRunId: string | null;
+  lastCompletedRunId: string | null;
   totalServerEvents: number;
   serverAlarms: number;
   serverWarnings: number;
@@ -104,6 +105,8 @@ export function StreamingProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<StreamMode>("checking");
   const [isSimulation, setIsSimulation] = useState(true);
   const [backendRunId, setBackendRunId] = useState<string | null>(null);
+  // Keeps the last run ID even after the stream stops so the UI can still navigate
+  const [lastCompletedRunId, setLastCompletedRunId] = useState<string | null>(null);
   const [totalServerEvents, setTotalServerEvents] = useState(0);
   const [serverAlarms, setServerAlarms] = useState(0);
   const [serverWarnings, setServerWarnings] = useState(0);
@@ -140,13 +143,15 @@ export function StreamingProvider({ children }: { children: React.ReactNode }) {
     const currentMode = modeRef.current;
     if (runId && currentMode === "backend") {
       try { await streamFinish(runId); } catch { /* best effort */ }
+      // Remember this run ID even after clearing the active session
+      setLastCompletedRunId(runId);
     }
     setBackendRunId(null);
     seenEventCountRef.current = 0;
 
     toast({
       title: "Streaming finished",
-      description: runId ? `Run ${runId} saved to database.` : "Simulation stopped.",
+      description: runId ? `Run ${runId} saved. Click "Open in Dashboard" to view parsed results.` : "Simulation stopped.",
     });
   }, [clearTimers, streaming]);
 
@@ -161,6 +166,7 @@ export function StreamingProvider({ children }: { children: React.ReactNode }) {
       setTotalServerEvents(0);
       setServerAlarms(0);
       setServerWarnings(0);
+      setLastCompletedRunId(null); // clear previous run when starting fresh
       batchLinesRef.current = [];
       seenEventCountRef.current = 0;
 
@@ -244,13 +250,13 @@ export function StreamingProvider({ children }: { children: React.ReactNode }) {
   const value: StreamingContextValue = useMemo(
     () => ({
       streaming, streamEvents, speed, mode, isSimulation, setIsSimulation,
-      backendRunId, totalServerEvents, serverAlarms, serverWarnings,
+      backendRunId, lastCompletedRunId, totalServerEvents, serverAlarms, serverWarnings,
       localAlarms, localWarnings, alarmCount, warningCount,
       startStream, stopStream, setSpeed,
     }),
     [
       streaming, streamEvents, speed, mode, isSimulation,
-      backendRunId, totalServerEvents, serverAlarms, serverWarnings,
+      backendRunId, lastCompletedRunId, totalServerEvents, serverAlarms, serverWarnings,
       localAlarms, localWarnings, alarmCount, warningCount,
       startStream, stopStream,
     ],
