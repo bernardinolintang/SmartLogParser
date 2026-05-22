@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import {
   Cpu, Upload, Table, BarChart3, FileText, GitCompare, ShieldAlert,
   AlertCircle, TrendingUp, Layers, Star, Heart, Radio, FileCode, Map,
-  ChevronLeft, Menu, History, User
+  ChevronLeft, Menu, History, User, X
 } from 'lucide-react';
 import LogUpload from '@/components/LogUpload';
 import LogSummary from '@/components/LogSummary';
@@ -251,7 +251,7 @@ const Index = () => {
           {/* Equipment tree */}
           {result && (
             <div className="mt-2 border-t border-border pt-2">
-              <EquipmentHierarchy events={result.events} filter={filter} onFilterChange={setFilter} />
+              <EquipmentHierarchy events={result.events} filter={filter} onFilterChange={setFilter} onNavigate={setActiveTab} />
             </div>
           )}
         </nav>
@@ -301,27 +301,43 @@ const Index = () => {
             <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-1.5 rounded-lg hover:bg-secondary transition-colors">
               {sidebarOpen ? <ChevronLeft className="w-4 h-4 text-muted-foreground" /> : <Menu className="w-4 h-4 text-muted-foreground" />}
             </button>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground capitalize">{tabs.find(t => t.id === activeTab)?.label}</span>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground min-w-0 flex-1">
+              <span className="font-medium text-foreground capitalize flex-shrink-0">{tabs.find(t => t.id === activeTab)?.label}</span>
               {filter.tool_id && (
                 <>
-                  <span>·</span>
-                  <span className="font-mono text-primary">{filter.tool_id}</span>
+                  <span className="flex-shrink-0">·</span>
+                  <span className="font-mono text-primary flex-shrink-0">{filter.tool_id}</span>
                 </>
               )}
               {filter.chamber_id && (
                 <>
-                  <span>›</span>
-                  <span className="font-mono">{filter.chamber_id}</span>
+                  <span className="flex-shrink-0">›</span>
+                  <span className="font-mono flex-shrink-0">{filter.chamber_id}</span>
                 </>
               )}
               {filter.recipe_name && (
                 <>
-                  <span>›</span>
-                  <span className="font-mono text-success truncate max-w-32">{filter.recipe_name}</span>
+                  <span className="flex-shrink-0">›</span>
+                  <span className="font-mono text-success truncate max-w-[8rem]">{filter.recipe_name}</span>
+                </>
+              )}
+              {filter.recipe_step && (
+                <>
+                  <span className="flex-shrink-0">›</span>
+                  <span className="font-mono text-warning truncate max-w-[6rem]">{filter.recipe_step}</span>
                 </>
               )}
             </div>
+            {(filter.tool_id || filter.chamber_id || filter.recipe_name || filter.recipe_step) && (
+              <button
+                onClick={() => setFilter({})}
+                className="flex-shrink-0 flex items-center gap-1 px-2 py-1 rounded-md bg-primary/10 border border-primary/20 text-primary text-[10px] font-medium hover:bg-primary/20 transition-colors"
+                title="Clear equipment filter"
+              >
+                <X className="w-3 h-3" />
+                Clear filter
+              </button>
+            )}
             {streaming && (
               <button
                 onClick={() => setActiveTab('streaming')}

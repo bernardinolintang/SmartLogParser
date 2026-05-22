@@ -252,30 +252,52 @@ function parseJSON(content: string): ParsedEvent[] {
   return events;
 }
 
+// Normalize CSV header names to canonical snake_case field names
+function _normalizeCsvHeader(h: string): string {
+  const lower = h.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const aliases: Record<string, string> = {
+    toolid: 'tool_id', equipmentid: 'equipment_id', equipment: 'tool_id',
+    chamberid: 'chamber_id', fabid: 'fab_id',
+    recipeid: 'recipe_id', recipename: 'recipe_name', recipe: 'recipe_name',
+    stepid: 'step_id', step: 'recipe_step', recipestep: 'recipe_step',
+    alarmid: 'alarm_id', alarmcode: 'alarm_code', anomalyflag: 'anomaly_flag',
+    time: 'timestamp', ts: 'timestamp',
+    param: 'parameter', reading: 'value',
+    desc: 'message', description: 'message', status: 'alarm_status',
+  };
+  return aliases[lower] || lower;
+}
+
 function parseCSV(content: string): ParsedEvent[] {
   const events: ParsedEvent[] = [];
   const lines = content.trim().split('\n');
   if (lines.length < 2) return events;
-  const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+  const headers = lines[0].split(',').map(_normalizeCsvHeader);
   for (let i = 1; i < lines.length; i++) {
     const vals = lines[i].split(',').map(v => v.trim());
     const row: Record<string, string> = {};
     headers.forEach((h, idx) => { row[h] = vals[idx] || ''; });
+
+    // Infer severity from alarm_code / event_type / anomaly_flag if no explicit severity column
+    const rawSev  = row['severity'] || '';
+    const inferred = rawSev || (row['alarm_code'] && !['', 'None', 'EVT'].some(p => row['alarm_code'].startsWith(p)) ? 'alarm' : 'info');
     events.push(makeEvent({
       timestamp: row['timestamp'] || row['time'] || new Date().toISOString(),
       fab_id: row['fab_id'] || '',
-      tool_id: row['equipment_id'] || row['tool_id'] || row['equipment'] || '',
+      tool_id: row['tool_id'] || row['equipment_id'] || '',
       chamber_id: row['chamber_id'] || '',
-      recipe_name: row['recipe_name'] || row['recipe'] || '',
-      recipe_step: row['step_id'] || row['step'] || row['recipe_step'] || '',
+      recipe_name: row['recipe_name'] || row['recipe_id'] || '',
+      recipe_step: row['recipe_step'] || row['step_id'] || '',
       event_type: (row['event_type'] as ParsedEvent['event_type']) || 'sensor',
       parameter: normalizeParam(row['parameter'] || row['param'] || 'value'),
-      value: row['value'] || row['reading'] || '',
+      value: row['value'] || row['reading'] || row['message'] || '',
       unit: row['unit'],
       run_id: row['run_id'] || `RUN_CSV_${i}`,
       lot_id: row['lot_id'],
       wafer_id: row['wafer_id'],
-      severity: (row['severity'] as ParsedEvent['severity']) || 'info',
+      alarm_code: row['alarm_code'] && row['alarm_code'] !== 'None' ? row['alarm_code'] : undefined,
+      severity: inferred as ParsedEvent['severity'],
+      message: row['message'] || undefined,
     }));
   }
   return events;
@@ -314,57 +336,119 @@ function parseXML(content: string): ParsedEvent[] {
   return events;
 }
 
+// Keys that carry hierarchy metadata in syslog messages — not parameter readings
+const _SYSLOG_META_KEYS = new Set([
+  'tool_id', 'chamber_id', 'fab_id', 'recipe', 'recipe_name', 'step',
+  'recipe_step', 'event', 'event_type', 'severity', 'msg', 'message',
+  'alarm_code', 'run_id', 'lot_id', 'wafer_id', 'unit', 'parameter', 'value',
+]);
+
 function parseSyslog(content: string): ParsedEvent[] {
   const events: ParsedEvent[] = [];
   const lines = content.trim().split('\n');
   for (const line of lines) {
     const match = line.match(/^(\w{3}\s+\d{2}\s+[\d:]+)\s+(\S+)\s+(\S+)\s+(.*)/);
-    if (match) {
-      const [, timestamp, equipment, category, rest] = match;
-      const kvPairs = rest.match(/(\w+)=(\S+)/g);
-      const isAlarm = category === 'ALARM';
-      const isWarning = category === 'WARNING';
-      const severity: ParsedEvent['severity'] = isAlarm ? 'alarm' : isWarning ? 'warning' : 'info';
-      const eventType: ParsedEvent['event_type'] = isAlarm ? 'alarm' : isWarning ? 'warning' : 'sensor';
-      if (kvPairs) {
-        for (const kv of kvPairs) {
-          const [key, val] = kv.split('=');
-          const unitMatch = val.match(/^([\d.]+)(\w+)$/);
-          events.push(makeEvent({
-            timestamp: `2026-${timestamp}`,
-            tool_id: equipment,
-            event_type: eventType,
-            parameter: normalizeParam(key),
-            value: unitMatch ? unitMatch[1] : val,
-            unit: unitMatch ? unitMatch[2] : undefined,
-            alarm_code: isAlarm ? `ALM_${key.toUpperCase()}` : undefined,
-            severity,
-          }));
-        }
-      } else {
+    if (!match) continue;
+    const [, timestamp, hostname, category, rest] = match;
+
+    // Parse all key=value pairs in the message (quoted or unquoted)
+    const kvMap: Record<string, string> = {};
+    for (const m of rest.matchAll(/(\w+)=("([^"]*)"|\S+)/g)) {
+      kvMap[m[1].toLowerCase()] = m[3] !== undefined ? m[3] : m[2];
+    }
+
+    // Extract hierarchy metadata from KV pairs, fall back to hostname for tool_id
+    const toolId   = kvMap['tool_id'] || hostname;
+    const fabId    = kvMap['fab_id'] || '';
+    const chamberId = kvMap['chamber_id'] || '';
+    const recipeName = kvMap['recipe'] || kvMap['recipe_name'] || '';
+    const recipeStep = kvMap['step'] || kvMap['recipe_step'] || '';
+    const alarmCode = kvMap['alarm_code'] && kvMap['alarm_code'] !== 'None' ? kvMap['alarm_code'] : undefined;
+    const msgText  = kvMap['msg'] || kvMap['message'] || '';
+
+    const catBase  = category.replace(/\[.*?\]:?$/, '').toUpperCase();
+    const isAlarm  = catBase === 'ALARM'   || kvMap['severity']?.toUpperCase() === 'ALARM'   || kvMap['severity']?.toUpperCase() === 'CRITICAL';
+    const isWarn   = catBase === 'WARNING' || kvMap['severity']?.toUpperCase() === 'WARNING';
+    const severity: ParsedEvent['severity']    = isAlarm ? 'alarm' : isWarn ? 'warning' : 'info';
+    const eventType: ParsedEvent['event_type'] = isAlarm ? 'alarm' : isWarn ? 'warning' : 'sensor';
+
+    // If explicit parameter= + value= present, emit exactly one event
+    if (kvMap['parameter'] && kvMap['value'] !== undefined) {
+      const unitMatch = kvMap['value'].match(/^([\d.]+)([A-Za-z]+)$/);
+      events.push(makeEvent({
+        timestamp: `2026-${timestamp}`,
+        tool_id: toolId, fab_id: fabId, chamber_id: chamberId,
+        recipe_name: recipeName, recipe_step: recipeStep,
+        event_type: normalizeEventType(kvMap['event'] || catBase) ,
+        parameter: normalizeParam(kvMap['parameter']),
+        value: unitMatch ? unitMatch[1] : kvMap['value'],
+        unit: kvMap['unit'] || (unitMatch ? unitMatch[2] : undefined),
+        alarm_code: alarmCode, severity, message: msgText || undefined,
+      }));
+      continue;
+    }
+
+    // Emit one event per non-meta KV pair (inline sensors like rf_power=480W)
+    const paramPairs = Object.entries(kvMap).filter(([k]) => !_SYSLOG_META_KEYS.has(k));
+    if (paramPairs.length > 0) {
+      for (const [key, val] of paramPairs) {
+        const unitMatch = val.match(/^([\d.]+)([A-Za-z]+)$/);
         events.push(makeEvent({
           timestamp: `2026-${timestamp}`,
-          tool_id: equipment,
-            event_type: eventType,
-          parameter: category.toLowerCase(),
-          value: rest,
+          tool_id: toolId, fab_id: fabId, chamber_id: chamberId,
+          recipe_name: recipeName, recipe_step: recipeStep,
+          event_type: eventType,
+          parameter: normalizeParam(key),
+          value: unitMatch ? unitMatch[1] : val,
+          unit: unitMatch ? unitMatch[2] : undefined,
+          alarm_code: isAlarm ? (alarmCode || `ALM_${key.toUpperCase()}`) : undefined,
           severity,
         }));
       }
+    } else {
+      // Non-sensor event (STEP_START, PROCESS, etc.) — emit a single info event
+      events.push(makeEvent({
+        timestamp: `2026-${timestamp}`,
+        tool_id: toolId, fab_id: fabId, chamber_id: chamberId,
+        recipe_name: recipeName, recipe_step: recipeStep,
+        event_type: normalizeEventType(kvMap['event'] || catBase),
+        parameter: 'event',
+        value: msgText || rest,
+        alarm_code: alarmCode, severity,
+        message: msgText || rest,
+      }));
     }
   }
   return events;
 }
 
 function parseHex(content: string): ParsedEvent[] {
-  const hexBytes = content.trim().split(/\s+/);
+  // Extract hierarchy metadata from leading comment lines (# KEY: VALUE | ...)
+  let toolId = '', chamberId = '', recipeName = '', fabId = '';
+  for (const line of content.split('\n')) {
+    if (!line.trim().startsWith('#')) continue;
+    const toolM    = line.match(/\bTOOL\s*:\s*([A-Z0-9_-]+)/i);
+    const chamberM = line.match(/\bCHAMBER\s*:\s*([A-Z0-9_-]+)/i);
+    const recipeM  = line.match(/\bRECIPE\s*:\s*([A-Z0-9_-]+)/i);
+    const fabM     = line.match(/\bFAB\s*:\s*([A-Z0-9_-]+)/i);
+    if (toolM)    toolId     = toolM[1];
+    if (chamberM) chamberId  = chamberM[1];
+    if (recipeM)  recipeName = recipeM[1];
+    if (fabM)     fabId      = fabM[1];
+  }
+
+  // Strip comment lines, then decode hex bytes to printable ASCII
+  const dataLines = content.split('\n').filter(l => !l.trim().startsWith('#'));
+  const hexBytes  = dataLines.join(' ').trim().split(/\s+/);
   const ascii = hexBytes.map(b => {
     const code = parseInt(b, 16);
     return code >= 32 && code < 127 ? String.fromCharCode(code) : '.';
   }).join('');
 
+  const inferredTool = toolId || ascii.match(/[A-Z_]+\d+/)?.[0] || '';
   return [makeEvent({
-    tool_id: ascii.match(/[A-Z_]+\d+/)?.[0] || '',
+    tool_id: inferredTool, fab_id: fabId, chamber_id: chamberId,
+    recipe_name: recipeName,
     parameter: 'binary_payload',
     value: ascii,
     event_type: 'info',
@@ -438,24 +522,63 @@ function parseKeyValue(content: string): ParsedEvent[] {
 function parseText(content: string): ParsedEvent[] {
   const events: ParsedEvent[] = [];
   const lines = content.trim().split('\n');
+
+  // Extract hierarchy metadata from header lines before event data
+  // Handles: "TOOL: X", "# TOOL: X", "SECS/GEM MESSAGE LOG — TOOL: X", "CHAMBER: Y", etc.
+  let toolId = '', chamberId = '', recipeName = '', fabId = '';
   for (const line of lines) {
-    if (!line.trim()) continue;
-    const paramMatch = line.match(/([\w\s]+?):\s*([\d.]+)\s*(\w+)?/);
+    const toolM    = line.match(/\bTOOL\s*:\s*([A-Z0-9_-]+)/i);
+    const chamberM = line.match(/\bCHAMBER\s*:\s*([A-Z0-9_-]+)/i);
+    const recipeM  = line.match(/\bRECIPE\s*:\s*([A-Z0-9_-]+)/i);
+    const fabM     = line.match(/\bFAB\s*:\s*([A-Z0-9_-]+)/i);
+    if (toolM)    toolId     = toolId     || toolM[1];
+    if (chamberM) chamberId  = chamberId  || chamberM[1];
+    if (recipeM)  recipeName = recipeName || recipeM[1];
+    if (fabM)     fabId      = fabId      || fabM[1];
+  }
+
+  for (const line of lines) {
+    if (!line.trim() || line.match(/^[=\-]{3,}/) || line.match(/^#/)) continue;
+
+    // SECS/GEM style: [2024-07-15T06:00:20] S6F11 ... PARAM=value [extras]
+    const secsMatch = line.match(/^\[([^\]]+)\].*?([A-Z_]\w+)=([\d.]+)\b/);
+    if (secsMatch) {
+      const [, ts, param, val] = secsMatch;
+      const isAnomaly = line.includes('[!ANOMALY:ALARM]') || line.includes('Alarm:');
+      const isDrift   = line.includes('DRIFT') || line.includes('WARNING');
+      events.push(makeEvent({
+        timestamp: ts,
+        tool_id: toolId, fab_id: fabId, chamber_id: chamberId, recipe_name: recipeName,
+        event_type: isAnomaly ? 'alarm' : 'sensor',
+        parameter: normalizeParam(param),
+        value: val,
+        severity: isAnomaly ? 'alarm' : isDrift ? 'warning' : 'info',
+        message: line.replace(/^\[[^\]]+\]\s*/, '').slice(0, 120),
+      }));
+      continue;
+    }
+
+    // Generic "param: value unit" pattern
+    const paramMatch = line.match(/([\w\s]+?):\s*([\d.]+)\s*([A-Za-z]+)?/);
     if (paramMatch) {
       events.push(makeEvent({
+        tool_id: toolId, fab_id: fabId, chamber_id: chamberId, recipe_name: recipeName,
         parameter: normalizeParam(paramMatch[1].trim()),
         value: paramMatch[2],
         unit: paramMatch[3],
       }));
-    } else {
-      const setMatch = line.match(/([\w\s]+?)\s+set to\s+([\d.]+)\s*(\w+)?/i);
-      if (setMatch) {
-        events.push(makeEvent({
-          parameter: normalizeParam(setMatch[1].trim()),
-          value: setMatch[2],
-          unit: setMatch[3],
-        }));
-      }
+      continue;
+    }
+
+    // "param set to value unit" pattern
+    const setMatch = line.match(/([\w\s]+?)\s+set to\s+([\d.]+)\s*([A-Za-z]+)?/i);
+    if (setMatch) {
+      events.push(makeEvent({
+        tool_id: toolId, fab_id: fabId, chamber_id: chamberId, recipe_name: recipeName,
+        parameter: normalizeParam(setMatch[1].trim()),
+        value: setMatch[2],
+        unit: setMatch[3],
+      }));
     }
   }
   return events;
@@ -539,22 +662,24 @@ export function getSampleLogs(): Record<string, string> {
 2026-03-05T11:06:00,DEP_TOOL_01,CH_B,temperature,30,C,Cool Down,CVD_OXIDE_01,RUN_DT01_001
 2026-03-05T11:06:05,DEP_TOOL_01,CH_B,pressure,760,Torr,Cool Down,CVD_OXIDE_01,RUN_DT01_001`,
 
-    'euv_scanner_syslog.log': `Mar 05 11:00:08 EUV_SCAN_01 SENSOR rf_power=480W temperature=22C pressure=1.2Torr
-Mar 05 11:00:15 EUV_SCAN_01 SENSOR laser_power=1200W wavelength=13.5nm
-Mar 05 11:01:02 EUV_SCAN_01 ALARM temperature=85C rf_power=520W
-Mar 05 11:01:30 EUV_SCAN_01 WARNING pressure=0.3Torr gas_flow=150sccm
-Mar 05 11:02:00 EUV_SCAN_01 SENSOR temperature=45C pressure=0.8Torr
-Mar 05 11:02:30 EUV_SCAN_01 SENSOR rf_power=500W gas_flow=300sccm
-Mar 05 11:03:00 EUV_SCAN_01 WARNING temperature=78C
-Mar 05 11:03:30 EUV_SCAN_01 SENSOR temperature=35C pressure=1.0Torr`,
+    'euv_scanner_syslog.log': `Mar 05 11:00:08 EUV_SCAN_01 SENSOR fab_id=FAB_01 chamber_id=CH_EUV recipe=RCP_EUV_LITHO_06 step=Pump_Down rf_power=480 temperature=22 pressure=1.2
+Mar 05 11:00:15 EUV_SCAN_01 SENSOR fab_id=FAB_01 chamber_id=CH_EUV recipe=RCP_EUV_LITHO_06 step=Pump_Down laser_power=1200 wavelength=13.5
+Mar 05 11:01:02 EUV_SCAN_01 ALARM fab_id=FAB_01 chamber_id=CH_EUV recipe=RCP_EUV_LITHO_06 step=Exposure alarm_code=ALM_TEMP_HIGH_003 severity=alarm temperature=85 rf_power=520
+Mar 05 11:01:30 EUV_SCAN_01 WARNING fab_id=FAB_01 chamber_id=CH_EUV recipe=RCP_EUV_LITHO_06 step=Exposure severity=warning pressure=0.3 gas_flow=150
+Mar 05 11:02:00 EUV_SCAN_01 SENSOR fab_id=FAB_01 chamber_id=CH_EUV recipe=RCP_EUV_LITHO_06 step=Exposure temperature=45 pressure=0.8
+Mar 05 11:02:30 EUV_SCAN_01 SENSOR fab_id=FAB_01 chamber_id=CH_EUV recipe=RCP_EUV_LITHO_06 step=Exposure rf_power=500 gas_flow=300
+Mar 05 11:03:00 EUV_SCAN_01 WARNING fab_id=FAB_01 chamber_id=CH_EUV recipe=RCP_EUV_LITHO_06 step=Wafer_Unload severity=warning temperature=78
+Mar 05 11:03:30 EUV_SCAN_01 SENSOR fab_id=FAB_01 chamber_id=CH_EUV recipe=RCP_EUV_LITHO_06 step=Wafer_Unload temperature=35 pressure=1.0`,
 
-    'metrology_kv.log': `timestamp=2026-03-05T11:30:05 equipment_id=METRO_TOOL_01 temperature=23.5 humidity=45.2 vibration=0.002
-timestamp=2026-03-05T11:30:10 equipment_id=METRO_TOOL_01 measurement=cd_width value=32.5 unit=nm
-timestamp=2026-03-05T11:30:15 equipment_id=METRO_TOOL_01 measurement=overlay value=1.2 unit=nm
-timestamp=2026-03-05T11:30:20 equipment_id=METRO_TOOL_01 temperature=23.6 humidity=45.1 vibration=0.003
-timestamp=2026-03-05T11:30:25 equipment_id=METRO_TOOL_01 measurement=thickness value=150.3 unit=nm`,
+    'metrology_kv.log': `timestamp=2026-03-05T11:30:05 fab_id=FAB_02 tool_id=METRO_TOOL_01 chamber_id=CH_METRO recipe_name=RCP_CD_MEASURE_01 recipe_step=Measure temperature=23.5 humidity=45.2 vibration=0.002
+timestamp=2026-03-05T11:30:10 fab_id=FAB_02 tool_id=METRO_TOOL_01 chamber_id=CH_METRO recipe_name=RCP_CD_MEASURE_01 recipe_step=Measure parameter=cd_width value=32.5 unit=nm
+timestamp=2026-03-05T11:30:15 fab_id=FAB_02 tool_id=METRO_TOOL_01 chamber_id=CH_METRO recipe_name=RCP_CD_MEASURE_01 recipe_step=Measure parameter=overlay value=1.2 unit=nm
+timestamp=2026-03-05T11:30:20 fab_id=FAB_02 tool_id=METRO_TOOL_01 chamber_id=CH_METRO recipe_name=RCP_CD_MEASURE_01 recipe_step=Inspect temperature=23.6 humidity=45.1 vibration=0.003
+timestamp=2026-03-05T11:30:25 fab_id=FAB_02 tool_id=METRO_TOOL_01 chamber_id=CH_METRO recipe_name=RCP_CD_MEASURE_01 recipe_step=Inspect parameter=thickness value=150.3 unit=nm
+timestamp=2026-03-05T11:30:35 fab_id=FAB_02 tool_id=METRO_TOOL_01 chamber_id=CH_METRO recipe_name=RCP_CD_MEASURE_01 recipe_step=Inspect event_type=ALARM alarm_code=ALM_CD_OOB_007 severity=warning parameter=cd_width value=38.9 unit=nm`,
 
-    'binary_hex.log': `45 54 43 48 5F 54 4F 4F 4C 5F 30 36 20 54 45 4D 50 3D 31 32 30 43 20 50 52 45 53 53 3D 30 2E 38 54`,
+    'binary_hex.log': `# TOOL: ETCH_TOOL_06 | CHAMBER: CH_B | FAB: FAB_01 | RECIPE: RCP_DRYETCH_09 | FORMAT: HEX_ASCII_V1
+45 54 43 48 5F 54 4F 4F 4C 5F 30 36 20 54 45 4D 50 3D 31 32 30 43 20 50 52 45 53 53 3D 30 2E 38 54`,
 
     'plasma_etch_01.json': JSON.stringify([
       { timestamp: "2026-03-10T08:00:01Z", tool_id: "ETCH_TOOL_03", chamber_id: "CH_A", recipe_name: "RCP_POLYETCH_05", recipe_step: "Pump Down", event_type: "STEP_START", parameter: null, value: null, unit: null, alarm_code: null, severity: null, message: "Step Pump Down initiated" },
@@ -668,7 +793,7 @@ timestamp=2026-03-10T12:03:30Z tool_id=ALD_TOOL_01 chamber_id=CH_ALD recipe_name
 67CE 5460 4554 4348 5F54 4F4F 4C5F 3036 4348 5F42 0502 FF00 0000 0000 69`,
 
     'secs_gem_drift.log': `========================================================================
-SECS/GEM MESSAGE LOG — TOOL: CVD-TOOL-12  DATE: 2024-07-15
+SECS/GEM MESSAGE LOG — TOOL: CVD-TOOL-12  CHAMBER: CH_CVD  FAB: FAB_03  RECIPE: R_CVD_SiN_V2  DATE: 2024-07-15
 Scenario: Gradual temperature drift + duplicate S-block IDs
 ========================================================================
 [2024-07-15T06:00:00] S1F3     HOST→EQP     Status Request
@@ -689,21 +814,21 @@ Scenario: Gradual temperature drift + duplicate S-block IDs
 [2024-07-15T06:10:01] S1F14    EQP→HOST     Comms re-established
 [2024-07-15T06:09:58] S6F11    EQP→HOST     Event: SafetyReset [TIMESTAMP REVERSAL]  [!ANOMALY:TS_REVERSAL]`,
 
-    'pvd_alarm_flapping.csv': `Timestamp,ToolID,AlarmID,Severity,AlarmCode,Description,Status,AnomalyFlag
-2024-07-15 07:00:00,PVD-01,A001,INFO,EVT_001,Recipe loaded: R_PVD_Cu_V1,CLEARED,
-2024-07-15 07:02:00,PVD-01,A002,INFO,EVT_002,Process started: LOT_PVD_0715,CLEARED,
-2024-07-15 07:10:00,PVD-01,A003,WARNING,ALM_201,Target power instability,ACTIVE,ALARM
-2024-07-15 07:10:15,PVD-01,A003,WARNING,ALM_201,Target power instability,CLEARED,ALARM:Flapping
-2024-07-15 07:10:30,PVD-01,A003,WARNING,ALM_201,Target power instability,ACTIVE,ALARM:Flapping
-2024-07-15 07:10:45,PVD-01,A003,WARNING,ALM_201,Target power instability,CLEARED,ALARM:Flapping
-2024-07-15 07:11:00,PVD-01,A003,WARNING,ALM_201,Target power instability,ACTIVE,ALARM:Flapping
-2024-07-15 07:11:15,PVD-01,A003,WARNING,ALM_201,Target power instability,CLEARED,ALARM:Flapping
-2024-07-15 07:20:00,PVD-01,A004,CRITICAL,ALM_301,Chamber vacuum loss,ACTIVE,ALARM:NeverCleared
-2024-07-15 07:21:00,PVD-01,A005,CRITICAL,ALM_302,Shutter mechanism jammed,ACTIVE,ALARM:NeverCleared
-2024-07-15 07:22:00,PVD-01,A004,INFO,ALM_301,Chamber vacuum loss,ACTIVE,CORRUPT:SeverityDowngrade
-2024-07-15 07:30:00,PVD-01,A006,WARNING,,Unknown parameter deviation,ACTIVE,MISSING_FIELD:AlarmCode
-2024-07-15 11:45:00,PVD-01,A007,INFO,EVT_010,Production resume [GAP: 4.4hr],CLEARED,TS_GAP:4.4hr
-2024-07-15 11:43:00,PVD-01,A008,INFO,EVT_009,PM complete [TS REVERSAL],CLEARED,TS_REVERSAL`,
+    'pvd_alarm_flapping.csv': `timestamp,tool_id,fab_id,chamber_id,recipe_name,alarm_code,severity,message,anomaly_flag
+2024-07-15 07:00:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,EVT_001,info,Recipe loaded: RCP_PVD_Cu_V1,
+2024-07-15 07:02:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,EVT_002,info,Process started: LOT_PVD_0715,
+2024-07-15 07:10:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_201,warning,Target power instability,ALARM
+2024-07-15 07:10:15,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_201,warning,Target power instability cleared,ALARM:Flapping
+2024-07-15 07:10:30,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_201,warning,Target power instability,ALARM:Flapping
+2024-07-15 07:10:45,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_201,warning,Target power instability cleared,ALARM:Flapping
+2024-07-15 07:11:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_201,warning,Target power instability,ALARM:Flapping
+2024-07-15 07:11:15,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_201,warning,Target power instability cleared,ALARM:Flapping
+2024-07-15 07:20:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_301,alarm,Chamber vacuum loss ACTIVE,ALARM:NeverCleared
+2024-07-15 07:21:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_302,alarm,Shutter mechanism jammed ACTIVE,ALARM:NeverCleared
+2024-07-15 07:22:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,ALM_301,info,Chamber vacuum loss severity downgraded,CORRUPT:SeverityDowngrade
+2024-07-15 07:30:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,,warning,Unknown parameter deviation,MISSING_FIELD:AlarmCode
+2024-07-15 11:45:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,EVT_010,info,Production resume [GAP: 4.4hr],TS_GAP:4.4hr
+2024-07-15 11:43:00,PVD-TOOL-01,FAB_03,CH_PVD,RCP_PVD_Cu_V1,EVT_009,info,PM complete [TS REVERSAL],TS_REVERSAL`,
 
     // base64-encoded real Parquet binary — see parquetSample.ts (CMP wafer, 120 events, FAB_02)
     'cmp_wafer_01.parquet': CMP_WAFER_PARQUET_B64,

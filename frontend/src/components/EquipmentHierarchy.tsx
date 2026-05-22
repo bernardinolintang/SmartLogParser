@@ -15,9 +15,10 @@ interface EquipmentHierarchyProps {
   events: ParsedEvent[];
   filter: HierarchyFilter;
   onFilterChange: (filter: HierarchyFilter) => void;
+  onNavigate?: (tab: string) => void;
 }
 
-export default function EquipmentHierarchy({ events, filter, onFilterChange }: EquipmentHierarchyProps) {
+export default function EquipmentHierarchy({ events, filter, onFilterChange, onNavigate }: EquipmentHierarchyProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const hierarchy = useMemo(() => {
@@ -74,7 +75,7 @@ export default function EquipmentHierarchy({ events, filter, onFilterChange }: E
                   <span className={`font-mono truncate min-w-0 ${toolActive ? 'text-primary font-semibold' : 'text-foreground'}`}>{toolId}</span>
                   <Filter
                     className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 ml-auto flex-shrink-0"
-                    onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId }); }}
+                    onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId }); onNavigate?.('overview'); }}
                   />
                 </button>
 
@@ -92,7 +93,7 @@ export default function EquipmentHierarchy({ events, filter, onFilterChange }: E
                         <span className={`font-mono truncate min-w-0 ${chActive ? 'text-primary font-semibold' : 'text-foreground'}`}>{chId}</span>
                         <Filter
                           className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 ml-auto flex-shrink-0"
-                          onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId, chamber_id: chId }); }}
+                          onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId, chamber_id: chId }); onNavigate?.('health'); }}
                         />
                       </button>
 
@@ -109,14 +110,14 @@ export default function EquipmentHierarchy({ events, filter, onFilterChange }: E
                               <span className={`font-mono text-[11px] truncate min-w-0 ${filter.recipe_name === recipe ? 'text-primary font-semibold' : 'text-foreground'}`}>{recipe || '(unnamed)'}</span>
                               <Filter
                                 className="w-3 h-3 text-muted-foreground opacity-0 group-hover:opacity-100 ml-auto flex-shrink-0"
-                                onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId, chamber_id: chId, recipe_name: recipe }); }}
+                                onClick={(ev) => { ev.stopPropagation(); onFilterChange({ tool_id: toolId, chamber_id: chId, recipe_name: recipe }); onNavigate?.('timeline'); }}
                               />
                             </button>
 
                             {expanded[recKey] && [...steps].map(step => (
                               <button
                                 key={step}
-                                onClick={() => onFilterChange({ tool_id: toolId, chamber_id: chId, recipe_name: recipe, recipe_step: step })}
+                                onClick={() => { onFilterChange({ tool_id: toolId, chamber_id: chId, recipe_name: recipe, recipe_step: step }); onNavigate?.('trends'); }}
                                 className={`flex items-center gap-1.5 ml-3 px-2 py-1 text-[11px] rounded transition-colors w-full min-w-0 ${
                                   filter.recipe_step === step && filter.recipe_name === recipe ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:text-foreground'
                                 }`}
