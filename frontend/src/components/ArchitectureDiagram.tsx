@@ -285,7 +285,7 @@ export default function ArchitectureDiagram() {
         className="glass rounded-xl p-6 mt-8"
       >
         <h3 className="text-sm font-medium text-foreground mb-4 text-center">Supported Log Formats</h3>
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
+        <div className="grid grid-cols-3 sm:grid-cols-7 gap-3">
           {[
             { name: 'JSON', color: 'bg-primary/10 text-primary border-primary/30' },
             { name: 'XML', color: 'bg-info/10 text-info border-info/30' },
@@ -293,6 +293,7 @@ export default function ArchitectureDiagram() {
             { name: 'Syslog', color: 'bg-warning/10 text-warning border-warning/30' },
             { name: 'Key-Value', color: 'bg-primary/10 text-primary border-primary/30' },
             { name: 'Hex/Binary', color: 'bg-destructive/10 text-destructive border-destructive/30' },
+            { name: 'Parquet', color: 'bg-violet-500/10 text-violet-400 border-violet-400/30' },
           ].map(f => (
             <div key={f.name} className={`rounded-lg border p-3 text-center text-xs font-medium ${f.color}`}>
               {f.name}
@@ -339,6 +340,7 @@ export default function ArchitectureDiagram() {
             { label: 'Text Parser', note: 'backend/client', ok: true },
             { label: 'JSON Parser', note: 'backend/client', ok: true },
             { label: 'XML Parser', note: 'backend/client', ok: true },
+            { label: 'Parquet Parser', note: 'backend only', ok: true },
             { label: 'LLM Fallback', note: 'Groq API', ok: true },
             { label: 'Anomaly Service', note: '7 detection types', ok: true },
             { label: 'Golden Run', note: 'DB required', ok: true },
