@@ -20,6 +20,7 @@ export interface ParsedEvent {
   wafer_id?: string;
   severity?: 'info' | 'warning' | 'alarm' | 'critical';
   message?: string;
+  parse_status?: 'ok' | 'llm' | 'partial' | 'failed' | 'low_confidence' | 'complete' | string;
   // Keep legacy compat
   equipment_id: string;
   step_id?: string;
@@ -57,6 +58,7 @@ export interface ParseResult {
   warning_count?: number;
   duplicates_dropped?: number;
   failed_event_count?: number;
+  llm_enriched_count?: number;
 }
 
 // Normalize parameter names across vendors

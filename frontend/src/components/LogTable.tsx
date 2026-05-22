@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { Search, Download, ArrowUpDown, AlertTriangle, AlertCircle } from 'lucide-react';
+import { Search, Download, ArrowUpDown, AlertTriangle, AlertCircle, BrainCircuit } from 'lucide-react';
 import type { ParsedEvent } from '@/lib/logParser';
 
 interface LogTableProps {
@@ -64,6 +64,7 @@ export default function LogTable({ events, fileName }: LogTableProps) {
     { key: 'value', label: 'Value' },
     { key: 'unit', label: 'Unit' },
     { key: 'severity', label: 'Severity' },
+    { key: 'parse_status', label: 'Parse' },
   ];
 
   const severityIcon = (s?: string) => {
@@ -139,6 +140,21 @@ export default function LogTable({ events, fileName }: LogTableProps) {
                         {event.severity || 'info'}
                       </span>
                     </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {event.parse_status === 'llm' ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-500/10 text-violet-400 border border-violet-500/20" title="This event was decoded by AI fallback — standard parser could not extract all fields">
+                        <BrainCircuit className="w-2.5 h-2.5" /> AI
+                      </span>
+                    ) : event.parse_status === 'failed' ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-destructive/10 text-destructive">
+                        failed
+                      </span>
+                    ) : event.parse_status === 'partial' ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-warning/10 text-warning">
+                        partial
+                      </span>
+                    ) : null}
                   </td>
                 </tr>
               ))}

@@ -1,11 +1,13 @@
 import { motion } from 'framer-motion';
-import { FileText, Clock, Cpu, AlertCircle, AlertTriangle, Hash, Server, MonitorSmartphone, Copy, CheckCircle, ShieldCheck, ShieldAlert, Activity } from 'lucide-react';
+import { FileText, Clock, Cpu, AlertCircle, AlertTriangle, Hash, Server, MonitorSmartphone, Copy, CheckCircle, ShieldCheck, ShieldAlert, Activity, BrainCircuit } from 'lucide-react';
 import { useState } from 'react';
 import type { ParseResult, LogFormat } from '@/lib/logParser';
 
 interface LogSummaryProps {
   result: ParseResult;
   fileName: string;
+  /** From anomaly detection — shown separately from warning-severity log events */
+  anomalyCount?: number;
 }
 
 const FORMAT_BADGES: Record<string, { label: string; className: string }> = {
@@ -21,7 +23,7 @@ const FORMAT_BADGES: Record<string, { label: string; className: string }> = {
   binary:   { label: 'BINARY',    className: 'bg-destructive/20 text-destructive' },
 };
 
-export default function LogSummary({ result, fileName }: LogSummaryProps) {
+export default function LogSummary({ result, fileName, anomalyCount = 0 }: LogSummaryProps) {
   const [copied, setCopied] = useState(false);
 
   const badge = FORMAT_BADGES[result.format] ?? {
@@ -89,8 +91,8 @@ export default function LogSummary({ result, fileName }: LogSummaryProps) {
         </div>
       </div>
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {/* Stat cards — warnings = log severity; anomalies = detection engine (see Anomaly tab) */}
+      <div className={`grid gap-3 ${anomalyCount > 0 ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'}`}>
         <div className="bg-background/50 rounded-lg p-3 flex items-center gap-2">
           <Hash className="w-4 h-4 text-muted-foreground" />
           <div>
@@ -112,13 +114,28 @@ export default function LogSummary({ result, fileName }: LogSummaryProps) {
             <p className="text-xs text-muted-foreground">Alarms</p>
           </div>
         </div>
-        <div className={`bg-background/50 rounded-lg p-3 flex items-center gap-2 ${warnCount > 0 ? 'ring-1 ring-warning/30' : ''}`}>
+        <div
+          className={`bg-background/50 rounded-lg p-3 flex items-center gap-2 ${warnCount > 0 ? 'ring-1 ring-warning/30' : ''}`}
+          title="Log events tagged with warning severity (not anomaly detection)"
+        >
           <AlertTriangle className={`w-4 h-4 ${warnCount > 0 ? 'text-warning' : 'text-muted-foreground'}`} />
           <div>
             <p className={`text-lg font-bold ${warnCount > 0 ? 'text-warning' : 'text-foreground'}`}>{warnCount}</p>
-            <p className="text-xs text-muted-foreground">Warnings</p>
+            <p className="text-xs text-muted-foreground">Warning events</p>
           </div>
         </div>
+        {anomalyCount > 0 && (
+          <div
+            className="bg-background/50 rounded-lg p-3 flex items-center gap-2 ring-1 ring-violet-500/30"
+            title="Statistical + structural flags from Anomaly Detection"
+          >
+            <ShieldAlert className="w-4 h-4 text-violet-400" />
+            <div>
+              <p className="text-lg font-bold text-violet-400">{anomalyCount}</p>
+              <p className="text-xs text-muted-foreground">Anomalies</p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Backend health metrics: stability score, process outcome, cadence */}
@@ -195,8 +212,13 @@ export default function LogSummary({ result, fileName }: LogSummaryProps) {
       )}
 
       {/* Backend extra stats */}
-      {isBackend && (result.duplicates_dropped !== undefined || result.failed_event_count !== undefined) && (
+      {isBackend && (result.duplicates_dropped !== undefined || result.failed_event_count !== undefined || result.llm_enriched_count !== undefined) && (
         <div className="flex flex-wrap gap-3 text-[10px] text-muted-foreground">
+          {result.llm_enriched_count !== undefined && result.llm_enriched_count > 0 && (
+            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-500/10 text-violet-400 border border-violet-500/20" title="Lines that standard parsers couldn't decode — AI stepped in as fallback. All outputs validated against approved values before storage.">
+              <BrainCircuit className="w-3 h-3" /> {result.llm_enriched_count} AI-parsed
+            </span>
+          )}
           {result.duplicates_dropped !== undefined && result.duplicates_dropped > 0 && (
             <span className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-warning/10 text-warning">
               <Hash className="w-3 h-3" /> {result.duplicates_dropped} duplicate{result.duplicates_dropped !== 1 ? 's' : ''} dropped

@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import {
   Cpu, Upload, Table, BarChart3, FileText, GitCompare, ShieldAlert,
@@ -11,7 +11,9 @@ import LogTable from '@/components/LogTable';
 import AnalyticsDashboard from '@/components/AnalyticsDashboard';
 import EngineerReport from '@/components/EngineerReport';
 import CrossVendorCompare from '@/components/CrossVendorCompare';
-import AnomalyDetection, { computeLocalAnomalies } from '@/components/AnomalyDetection';
+import AnomalyDetection from '@/components/AnomalyDetection';
+import { useRunAnomalies } from '@/hooks/useRunAnomalies';
+import { getAlarmCount, getWarningCount } from '@/lib/metrics';
 import EquipmentHierarchy from '@/components/EquipmentHierarchy';
 import type { HierarchyFilter } from '@/components/EquipmentHierarchy';
 import ToolOverview from '@/components/ToolOverview';
@@ -52,6 +54,12 @@ const Index = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [historyCount, setHistoryCount] = useState(() => loadHistory().length);
   const { streaming, mode, totalServerEvents, streamEvents } = useStreaming();
+  const mainRef = useRef<HTMLElement>(null);
+
+  // Scroll to top whenever the active tab changes
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+  }, [activeTab]);
 
   /**
    * Load a streaming run from the backend into the dashboard tabs.
@@ -154,10 +162,8 @@ const Index = () => {
     return e;
   }, [result, filter]);
 
-  const anomalyCount = useMemo(() => {
-    if (!result || result.events.length === 0) return 0;
-    return computeLocalAnomalies(result.events).anomaly_count;
-  }, [result]);
+  const { data: anomalyData, loading: anomalyLoading, isLocal: anomalyIsLocal, anomalyCount } =
+    useRunAnomalies(result?.run_id, result?.events ?? []);
 
   const tabs: { id: Tab; label: string; icon: React.ElementType; requiresResult?: boolean; group: string }[] = [
     { id: 'upload', label: 'Upload', icon: Upload, group: 'Ingest' },
@@ -184,8 +190,8 @@ const Index = () => {
     <div className="h-screen bg-background grid-bg flex overflow-hidden">
       <div className="scanline fixed inset-0 pointer-events-none z-50" />
 
-      {/* Sidebar */}
-      <aside className={`${sidebarOpen ? 'w-56' : 'w-0'} flex-shrink-0 border-r border-border bg-card/60 backdrop-blur-lg transition-all duration-300 overflow-hidden z-30 fixed lg:relative lg:h-full h-screen flex flex-col`}>
+      {/* Sidebar — always fixed, slides with translateX (no layout reflow) */}
+      <aside className={`fixed inset-y-0 left-0 z-30 w-56 flex flex-col border-r border-border bg-card/60 backdrop-blur-lg transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex-shrink-0 flex items-center gap-2 px-3 py-4 border-b border-border">
           <div className="p-1.5 rounded-lg bg-primary/10 glow-primary">
             <Cpu className="w-4 h-4 text-primary" />
@@ -206,7 +212,7 @@ const Index = () => {
                 {groupTabs.map(tab => {
                   const disabled = tab.requiresResult && !result;
                   const active = activeTab === tab.id;
-                  const hasAlarms = tab.id === 'alarms' && result && result.summary.alarms > 0;
+                  const hasAlarms = tab.id === 'alarms' && result && getAlarmCount(result) > 0;
                   const hasAnomalies = tab.id === 'anomaly' && anomalyCount > 0;
                   const hasBadge = hasAlarms || hasAnomalies;
                   return (
@@ -228,11 +234,14 @@ const Index = () => {
                       <span className="truncate">{tab.label}</span>
                       {hasAlarms && (
                         <span className="ml-auto px-1.5 py-0.5 rounded-full bg-destructive/20 text-destructive text-[9px] font-bold">
-                          {result!.summary.alarms}
+                          {getAlarmCount(result!)}
                         </span>
                       )}
                       {hasAnomalies && (
-                        <span className="ml-auto px-1.5 py-0.5 rounded-full bg-warning/20 text-warning text-[9px] font-bold">
+                        <span
+                          className="ml-auto px-1.5 py-0.5 rounded-full bg-violet-500/20 text-violet-400 text-[9px] font-bold"
+                          title="Detected anomalies (statistical + structural)"
+                        >
                           {anomalyCount}
                         </span>
                       )}
@@ -293,8 +302,8 @@ const Index = () => {
         />
       )}
 
-      {/* Main content */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full">
+      {/* Main content — shifts right on lg when sidebar is open */}
+      <div className={`flex flex-col min-w-0 min-h-0 h-full w-full transition-[margin-left] duration-300 ease-in-out ${sidebarOpen ? 'lg:ml-56' : 'ml-0'}`}>
         {/* Top bar */}
         <header className="flex-shrink-0 border-b border-border bg-card/60 backdrop-blur-lg z-40">
           <div className="px-4 py-3 flex items-center gap-3">
@@ -354,8 +363,11 @@ const Index = () => {
             {result && (
               <div className="ml-auto flex items-center gap-3 text-[10px] text-muted-foreground">
                 <span>{filteredEvents.length} events</span>
-                {result.summary.alarms > 0 && (
-                  <span className="text-destructive font-semibold">{result.summary.alarms} alarms</span>
+                {getAlarmCount(result) > 0 && (
+                  <span className="text-destructive font-semibold">{getAlarmCount(result)} alarms</span>
+                )}
+                {anomalyCount > 0 && (
+                  <span className="text-violet-400 font-semibold" title="Detected anomalies">{anomalyCount} anomalies</span>
                 )}
               </div>
             )}
@@ -363,7 +375,7 @@ const Index = () => {
         </header>
 
         {/* Content area */}
-        <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 relative z-10 min-h-0">
+        <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 relative z-10 min-h-0">
           <div className="max-w-6xl mx-auto w-full">
             {activeTab === 'upload' && (
               <motion.div key="upload" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-8">
@@ -401,7 +413,7 @@ const Index = () => {
 
             {activeTab === 'overview' && result && (
               <motion.div key="overview" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
-                <LogSummary result={result} fileName={fileName} />
+                <LogSummary result={result} fileName={fileName} anomalyCount={anomalyCount} />
                 <div>
                   <h2 className="text-lg font-semibold text-foreground flex items-center gap-2 mb-4">
                     <Cpu className="w-5 h-5 text-primary" />
@@ -498,7 +510,13 @@ const Index = () => {
                     7-type detection: Z-score · Rolling drift · Alarm cascade · Timestamp gap · TS reversal · Corrupt field · Missing field
                   </p>
                 </div>
-                <AnomalyDetection runId={result?.run_id ?? null} events={result.events} />
+                <AnomalyDetection
+                  runId={result?.run_id ?? null}
+                  events={result.events}
+                  anomalyData={anomalyData}
+                  anomalyLoading={anomalyLoading}
+                  isLocal={anomalyIsLocal}
+                />
               </motion.div>
             )}
 

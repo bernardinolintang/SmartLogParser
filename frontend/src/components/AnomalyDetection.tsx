@@ -7,14 +7,51 @@ import type { ParsedEvent } from '@/lib/logParser';
 interface AnomalyDetectionProps {
   runId: string | null;
   events?: ParsedEvent[];
+  /** Shared fetch from parent — keeps sidebar badge and this tab in sync */
+  anomalyData?: AnomalyResponse | null;
+  anomalyLoading?: boolean;
+  isLocal?: boolean;
 }
 
-// ── helpers ─────────────────────────────────────────────────────────────────
+// ── helpers (timestamp parsing aligned with backend anomaly_service.py) ─────
 const _CORRUPT_RE = /^err_|^#n\/a$|^0xff{2,}|0xdead|deadbeef|corrupt|unreadable|\?\?\?|\?\?:\?\?/i;
-const _TS_PLACEHOLDER_RE = /\?{2,}/;
+const _CORRUPT_WAFER_RE = /\?{2,}/;
 
-function _parseTs(ts: string): number | null {
-  const t = Date.parse(ts);
+const _TS_FORMATS = [
+  '%Y-%m-%dT%H:%M:%S',
+  '%Y-%m-%dT%H:%M:%S.%f',
+  '%Y-%m-%d %H:%M:%S',
+  '%Y-%m-%d %H:%M:%S.%f',
+  '%Y-%m-%dT%H:%M',
+  '%Y-%m-%d %H:%M',
+];
+
+function _parseTs(ts: string | undefined | null): number | null {
+  if (!ts || !ts.trim()) return null;
+  const s = ts.trim().replace(/Z$/i, '');
+  for (const fmt of _TS_FORMATS) {
+    const m = _matchFormat(s, fmt);
+    if (m !== null) return m;
+  }
+  return null;
+}
+
+function _matchFormat(s: string, fmt: string): number | null {
+  const patterns: Record<string, RegExp> = {
+    '%Y-%m-%dT%H:%M:%S': /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/,
+    '%Y-%m-%dT%H:%M:%S.%f': /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d+)$/,
+    '%Y-%m-%d %H:%M:%S': /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/,
+    '%Y-%m-%d %H:%M:%S.%f': /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d+)$/,
+    '%Y-%m-%dT%H:%M': /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/,
+    '%Y-%m-%d %H:%M': /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/,
+  };
+  const re = patterns[fmt];
+  if (!re) return null;
+  const match = s.match(re);
+  if (!match) return null;
+  const y = +match[1], mo = +match[2] - 1, d = +match[3];
+  const h = +match[4], mi = +match[5], sec = +(match[6] ?? 0);
+  const t = new Date(y, mo, d, h, mi, sec).getTime();
   return isNaN(t) ? null : t;
 }
 
@@ -81,118 +118,136 @@ export function computeLocalAnomalies(events: ParsedEvent[]): AnomalyResponse {
     }
   }
 
-  // ── Structural checks (all events) ───────────────────────────────────────
+  // ── Structural checks (aligned with backend anomaly_service.py) ─────────
   let alarmCascadeCount = 0;
   let tsGapCount = 0;
   let tsReversalCount = 0;
   let corruptCount = 0;
   let missingCount = 0;
 
-  // Alarm cascade: sliding window of alarm-severity events
-  const alarmTimes: number[] = [];
-  let cascadeWindow: number[] = [];
+  const seenStructural = new Set<string>();
+  let prevTs: number | null = null;
+  let prevTsStr = '';
+  const alarmWindow: Array<{ t: number; idx: number }> = [];
+
+  const appendOnce = (anomaly: AnomalyResult) => {
+    const key = `${anomaly.type}|${anomaly.timestamp}`;
+    if (seenStructural.has(key)) return;
+    seenStructural.add(key);
+    anomalies.push(anomaly);
+    if (anomaly.type === 'corrupt_field') corruptCount++;
+    else if (anomaly.type === 'missing_field') missingCount++;
+    else if (anomaly.type === 'alarm_cascade') alarmCascadeCount++;
+    else if (anomaly.type === 'timestamp_gap') tsGapCount++;
+    else if (anomaly.type === 'timestamp_reversal') tsReversalCount++;
+  };
 
   events.forEach((e, idx) => {
-    const param = e.parameter || e.alarm_code || 'event';
-    const ts = e.timestamp;
+    const tsStr = e.timestamp || '';
+    const toolId = e.tool_id || '';
+    const value = String(e.value ?? '');
+    const curTs = _parseTs(tsStr);
+    const eventType = (e.event_type || '').toLowerCase();
+    const severityStr = (e.severity || '').toLowerCase();
 
-    // Corrupt field: bad timestamp or error token in value
-    if (!ts || _TS_PLACEHOLDER_RE.test(ts) || _CORRUPT_RE.test(ts)) {
-      corruptCount++;
-      anomalies.push({
-        parameter: param, timestamp: ts || '?', value: String(e.value ?? ''),
+    if (!tsStr || curTs === null) {
+      appendOnce({
+        parameter: 'timestamp',
+        timestamp: prevTsStr || '',
+        value: 0,
         mean: 0, std: 0, z_score: 0,
         type: 'corrupt_field', severity: 'alarm',
-        description: `Corrupt timestamp: "${ts}"`,
+        description: `Event #${idx + 1} has null/unreadable timestamp${tsStr ? `: '${tsStr}'` : ''}`,
         event_index: idx,
       });
-    } else if (e.value && _CORRUPT_RE.test(String(e.value))) {
-      corruptCount++;
-      anomalies.push({
-        parameter: param, timestamp: ts, value: String(e.value),
+    }
+
+    if (!toolId) {
+      appendOnce({
+        parameter: 'tool_id',
+        timestamp: tsStr || prevTsStr,
+        value: 0,
+        mean: 0, std: 0, z_score: 0,
+        type: 'missing_field', severity: 'warning',
+        description: `Event #${idx + 1} is missing tool_id`,
+        event_index: idx,
+      });
+    }
+
+    if (e.wafer_id && _CORRUPT_WAFER_RE.test(e.wafer_id)) {
+      appendOnce({
+        parameter: 'wafer_id',
+        timestamp: tsStr || prevTsStr,
+        value: 0,
+        mean: 0, std: 0, z_score: 0,
+        type: 'missing_field', severity: 'warning',
+        description: `Wafer ID is missing/unknown: '${e.wafer_id}'`,
+        event_index: idx,
+      });
+    }
+
+    if (value && _CORRUPT_RE.test(value)) {
+      appendOnce({
+        parameter: 'value',
+        timestamp: tsStr || prevTsStr,
+        value: 0,
         mean: 0, std: 0, z_score: 0,
         type: 'corrupt_field', severity: 'alarm',
-        description: `Corrupt value: "${e.value}" in ${param}`,
+        description: `Corrupt/unreadable sensor value: '${value}'`,
         event_index: idx,
       });
     }
 
-    // Missing field: blank tool_id or placeholder alarm_code
-    if (!e.tool_id || _TS_PLACEHOLDER_RE.test(e.tool_id)) {
-      missingCount++;
-      anomalies.push({
-        parameter: param, timestamp: ts, value: String(e.value ?? ''),
-        mean: 0, std: 0, z_score: 0,
-        type: 'missing_field', severity: 'warning',
-        description: `Missing tool_id on event #${idx + 1}`,
-        event_index: idx,
-      });
-    }
-    if (e.alarm_code !== undefined && (_TS_PLACEHOLDER_RE.test(e.alarm_code ?? '') || e.alarm_code === '')) {
-      missingCount++;
-      anomalies.push({
-        parameter: param, timestamp: ts, value: String(e.value ?? ''),
-        mean: 0, std: 0, z_score: 0,
-        type: 'missing_field', severity: 'warning',
-        description: `Missing/placeholder alarm_code on event #${idx + 1}`,
-        event_index: idx,
-      });
-    }
-
-    // Alarm cascade
-    if (e.severity === 'alarm' || e.severity === 'critical' || e.event_type === 'alarm') {
-      const t = _parseTs(ts);
-      if (t !== null) {
-        alarmTimes.push(t);
-        cascadeWindow = cascadeWindow.filter(w => t - w <= ALARM_CASCADE_WINDOW_MS);
-        cascadeWindow.push(t);
-        if (cascadeWindow.length === ALARM_CASCADE_MIN) {
-          alarmCascadeCount++;
-          anomalies.push({
-            parameter: param, timestamp: ts, value: String(e.value ?? '1'),
+    if (curTs !== null) {
+      if (prevTs !== null) {
+        const gapMs = curTs - prevTs;
+        if (gapMs < 0) {
+          appendOnce({
+            parameter: 'timestamp',
+            timestamp: tsStr,
+            value: 0,
             mean: 0, std: 0, z_score: 0,
-            type: 'alarm_cascade', severity: 'alarm',
-            description: `Alarm cascade: ${ALARM_CASCADE_MIN}+ alarms within ${ALARM_CASCADE_WINDOW_MS / 1000}s`,
+            type: 'timestamp_reversal', severity: 'warning',
+            description: `Timestamp reversal: ${tsStr} precedes previous event at ${prevTsStr}`,
+            event_index: idx,
+          });
+        } else if (gapMs >= TS_GAP_MS) {
+          appendOnce({
+            parameter: 'timestamp',
+            timestamp: tsStr,
+            value: parseFloat((gapMs / 60_000).toFixed(1)),
+            mean: 0, std: 0, z_score: 0,
+            type: 'timestamp_gap', severity: 'warning',
+            description: `Timestamp gap of ${(gapMs / 60_000).toFixed(1)} min between ${prevTsStr} and ${tsStr}`,
             event_index: idx,
           });
         }
       }
+      prevTs = curTs;
+      prevTsStr = tsStr;
+    } else if (tsStr) {
+      prevTsStr = tsStr;
+    }
+
+    const isAlarm = eventType === 'alarm' || severityStr === 'alarm' || severityStr === 'critical';
+    if (isAlarm && curTs !== null) {
+      alarmWindow.push({ t: curTs, idx });
+      while (alarmWindow.length > 0 && curTs - alarmWindow[0].t > ALARM_CASCADE_WINDOW_MS) {
+        alarmWindow.shift();
+      }
+      if (alarmWindow.length >= ALARM_CASCADE_MIN) {
+        appendOnce({
+          parameter: 'alarm_cascade',
+          timestamp: tsStr,
+          value: alarmWindow.length,
+          mean: 0, std: 0, z_score: 0,
+          type: 'alarm_cascade', severity: 'alarm',
+          description: `Alarm cascade: ${alarmWindow.length} alarms within ${ALARM_CASCADE_WINDOW_MS / 1000}s window`,
+          event_index: idx,
+        });
+      }
     }
   });
-
-  // Timestamp gap + reversal (sequential pass on parseable timestamps)
-  const tsEvents = events
-    .map((e, idx) => ({ t: _parseTs(e.timestamp), ts: e.timestamp, e, idx }))
-    .filter(x => x.t !== null) as Array<{ t: number; ts: string; e: ParsedEvent; idx: number }>;
-
-  for (let i = 1; i < tsEvents.length; i++) {
-    const prev = tsEvents[i - 1];
-    const curr = tsEvents[i];
-    const diff = curr.t - prev.t;
-
-    if (diff < 0) {
-      tsReversalCount++;
-      anomalies.push({
-        parameter: curr.e.parameter || curr.e.alarm_code || 'event',
-        timestamp: curr.ts, value: String(curr.e.value ?? ''),
-        mean: 0, std: 0, z_score: 0,
-        type: 'timestamp_reversal', severity: 'warning',
-        description: `Timestamp reversal: ${curr.ts} is before previous ${prev.ts}`,
-        event_index: curr.idx,
-      });
-    } else if (diff >= TS_GAP_MS) {
-      tsGapCount++;
-      const mins = (diff / 60_000).toFixed(1);
-      anomalies.push({
-        parameter: curr.e.parameter || curr.e.alarm_code || 'event',
-        timestamp: curr.ts, value: String(curr.e.value ?? ''),
-        mean: 0, std: 0, z_score: 0,
-        type: 'timestamp_gap', severity: 'warning',
-        description: `Timestamp gap of ${mins} min between events`,
-        event_index: curr.idx,
-      });
-    }
-  }
 
   anomalies.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 
@@ -213,13 +268,22 @@ export function computeLocalAnomalies(events: ParsedEvent[]): AnomalyResponse {
   };
 }
 
-export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectionProps) {
+export default function AnomalyDetection({
+  runId,
+  events = [],
+  anomalyData,
+  anomalyLoading = false,
+  isLocal: isLocalProp = false,
+}: AnomalyDetectionProps) {
   const [data, setData] = useState<AnomalyResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLocal, setIsLocal] = useState(false);
 
+  const useParentData = anomalyData !== undefined;
+
   useEffect(() => {
+    if (useParentData) return;
     if (!runId) {
       setData(null);
       return;
@@ -230,7 +294,6 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
     fetchRunAnomalies(runId)
       .then(result => { setData(result); })
       .catch(() => {
-        // Backend unavailable or run not in DB — fall back to local computation
         if (events.length > 0) {
           setData(computeLocalAnomalies(events));
           setIsLocal(true);
@@ -239,7 +302,11 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
         }
       })
       .finally(() => setLoading(false));
-  }, [runId, events]);
+  }, [runId, events, useParentData]);
+
+  const resolvedData = useParentData ? anomalyData : data;
+  const resolvedLoading = useParentData ? anomalyLoading : loading;
+  const resolvedIsLocal = useParentData ? isLocalProp : isLocal;
 
   if (!runId) {
     return (
@@ -250,7 +317,7 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
     );
   }
 
-  if (loading) {
+  if (resolvedLoading) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-3">
         <Loader2 className="w-8 h-8 animate-spin" />
@@ -268,21 +335,21 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
     );
   }
 
-  if (!data) return null;
+  if (!resolvedData) return null;
 
-  const criticalCount = data.anomalies.filter(a => a.severity === 'alarm').length;
-  const warningCount = data.anomalies.filter(a => a.severity === 'warning').length;
+  const criticalCount = resolvedData.anomalies.filter(a => a.severity === 'alarm').length;
+  const anomalyWarningCount = resolvedData.anomalies.filter(a => a.severity === 'warning').length;
 
-  const cascadeCount  = data.alarm_cascade_anomalies ?? 0;
-  const gapCount      = data.timestamp_gap_anomalies ?? 0;
-  const reversalCount = data.timestamp_reversal_anomalies ?? 0;
-  const corruptCount  = data.corrupt_field_anomalies ?? 0;
-  const missingCount  = data.missing_field_anomalies ?? 0;
+  const cascadeCount  = resolvedData.alarm_cascade_anomalies ?? 0;
+  const gapCount      = resolvedData.timestamp_gap_anomalies ?? 0;
+  const reversalCount = resolvedData.timestamp_reversal_anomalies ?? 0;
+  const corruptCount  = resolvedData.corrupt_field_anomalies ?? 0;
+  const missingCount  = resolvedData.missing_field_anomalies ?? 0;
   const hasStructural = cascadeCount + gapCount + reversalCount + corruptCount + missingCount > 0;
 
   // Build per-parameter summary from the anomaly list
   const paramStats: Record<string, { mean: number; std: number; anomalyCount: number; hasCritical: boolean; hasWarning: boolean }> = {};
-  for (const a of data.anomalies) {
+  for (const a of resolvedData.anomalies) {
     if (!paramStats[a.parameter]) {
       paramStats[a.parameter] = { mean: a.mean, std: a.std, anomalyCount: 0, hasCritical: false, hasWarning: false };
     }
@@ -301,8 +368,8 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
         className={`rounded-xl p-5 border ${
           criticalCount > 0
             ? 'bg-destructive/10 border-destructive/30'
-            : warningCount > 0
-              ? 'bg-warning/10 border-warning/30'
+            : anomalyWarningCount > 0
+              ? 'bg-violet-500/10 border-violet-500/30'
               : 'bg-success/10 border-success/30'
         }`}
       >
@@ -310,33 +377,33 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
           <div className="flex items-start gap-3 flex-1 min-w-0">
             {criticalCount > 0 ? (
               <ShieldAlert className="w-6 h-6 text-destructive flex-shrink-0 mt-0.5" />
-            ) : warningCount > 0 ? (
-              <AlertTriangle className="w-6 h-6 text-warning flex-shrink-0 mt-0.5" />
+            ) : anomalyWarningCount > 0 ? (
+              <AlertTriangle className="w-6 h-6 text-violet-400 flex-shrink-0 mt-0.5" />
             ) : (
               <CheckCircle className="w-6 h-6 text-success flex-shrink-0 mt-0.5" />
             )}
             <div className="min-w-0">
               <p className="font-semibold text-foreground">
-                {data.anomaly_count === 0
+                {resolvedData.anomaly_count === 0
                   ? 'No statistical anomalies detected'
-                  : `${data.anomaly_count} anomal${data.anomaly_count === 1 ? 'y' : 'ies'} detected`}
+                  : `${resolvedData.anomaly_count} anomal${resolvedData.anomaly_count === 1 ? 'y' : 'ies'} detected`}
               </p>
               <p className="text-sm text-muted-foreground">
                 {criticalCount > 0 && <span className="text-destructive font-medium">{criticalCount} alarm-level</span>}
-                {criticalCount > 0 && warningCount > 0 && ' · '}
-                {warningCount > 0 && <span className="text-warning font-medium">{warningCount} warnings</span>}
-                {data.anomaly_count === 0 && `${data.total_readings_analysed} readings analysed — all within 2.5σ`}
-                {data.anomaly_count > 0 && ` across ${data.total_readings_analysed} readings`}
+                {criticalCount > 0 && anomalyWarningCount > 0 && ' · '}
+                {anomalyWarningCount > 0 && <span className="text-violet-400 font-medium">{anomalyWarningCount} warning-level</span>}
+                {resolvedData.anomaly_count === 0 && `${resolvedData.total_readings_analysed} readings analysed — all within 2.5σ`}
+                {resolvedData.anomaly_count > 0 && ` across ${resolvedData.total_readings_analysed} readings`}
               </p>
             </div>
           </div>
           <div className="flex gap-3 text-right text-xs text-muted-foreground flex-wrap flex-shrink-0">
             <div>
-              <p className="text-foreground font-semibold text-base">{data.z_score_anomalies}</p>
+              <p className="text-foreground font-semibold text-base">{resolvedData.z_score_anomalies}</p>
               <p>Z-score</p>
             </div>
             <div>
-              <p className="text-foreground font-semibold text-base">{data.drift_anomalies}</p>
+              <p className="text-foreground font-semibold text-base">{resolvedData.drift_anomalies}</p>
               <p>Drift</p>
             </div>
             {cascadeCount > 0 && <div><p className="text-destructive font-semibold text-base">{cascadeCount}</p><p>Cascade</p></div>}
@@ -384,18 +451,18 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
       <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/30 rounded-lg px-4 py-2.5">
         <Activity className="w-3.5 h-3.5 flex-shrink-0" />
         <span>
-          <span className="font-medium text-foreground">{isLocal ? 'Client-side detection' : 'Server-side detection'}</span> —
+          <span className="font-medium text-foreground">{resolvedIsLocal ? 'Client-side detection' : 'Server-side detection'}</span> —
           Statistical: Z-score (|z|&gt;2.5) + rolling-mean drift (window=10, |z|&gt;2.0).
           {hasStructural && <> Structural: alarm cascades, timestamp gaps/reversals, corrupt &amp; missing fields.</>}
-          {isLocal && <span className="text-warning ml-1">(Backend offline — structural checks unavailable)</span>}
-          {data.parameters_with_anomalies.length > 0 && (
-            <> Flagged: <span className="font-medium text-foreground">{data.parameters_with_anomalies.join(', ')}</span>.</>
+          {resolvedIsLocal && <span className="text-violet-400 ml-1">(Backend offline — using local fallback)</span>}
+          {resolvedData.parameters_with_anomalies.length > 0 && (
+            <> Flagged: <span className="font-medium text-foreground">{resolvedData.parameters_with_anomalies.join(', ')}</span>.</>
           )}
         </span>
       </div>
 
       {/* Anomaly details table */}
-      {data.anomalies.length > 0 && (
+      {resolvedData.anomalies.length > 0 && (
         <div>
           <h3 className="text-sm font-medium text-muted-foreground mb-3">Anomaly Details</h3>
           <div className="glass rounded-xl overflow-hidden">
@@ -413,7 +480,7 @@ export default function AnomalyDetection({ runId, events = [] }: AnomalyDetectio
                   </tr>
                 </thead>
                 <tbody>
-                  {data.anomalies.map((a: AnomalyResult, i: number) => (
+                  {resolvedData.anomalies.map((a: AnomalyResult, i: number) => (
                     <tr key={i} className={`border-b border-border/50 ${
                       a.severity === 'alarm' ? 'bg-destructive/5' : 'bg-warning/5'
                     }`}>
