@@ -12,9 +12,11 @@ from app.synthetic.generator import (
     generate_text,
     generate_binary,
     generate_hex,
+    generate_parquet,
 )
 
 router = APIRouter(prefix="/api/synthetic", tags=["synthetic"])
+
 
 
 @router.get("/{format_type}")
@@ -36,4 +38,13 @@ def synthetic(format_type: str):
         return Response(content=generate_binary(), media_type="application/octet-stream")
     if fmt == "hex":
         return PlainTextResponse(generate_hex(), media_type="text/plain")
+    if fmt == "parquet":
+        data = generate_parquet()
+        if not data:
+            raise HTTPException(status_code=500, detail="pandas/pyarrow not available for Parquet generation")
+        return Response(
+            content=data,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": 'attachment; filename="cmp_wafer_01.parquet"'},
+        )
     raise HTTPException(status_code=404, detail=f"Unsupported synthetic format: {format_type}")

@@ -136,6 +136,9 @@ const Index = () => {
       recipeNames: r.summary.recipeNames,
       timeRange: r.summary.timeRange,
       source: r.total_events !== undefined ? 'backend' : 'client',
+      stability_score: r.summary.stability_score,
+      process_success: r.summary.process_success,
+      cadence_type: r.summary.cadence?.type,
     });
     setHistoryCount(loadHistory().length);
   }, []);

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { History, FileText, Trash2, Clock, Cpu, AlertCircle, TriangleAlert, ChevronRight, ChevronDown, Search, X, FlaskConical, Layers, Calendar, Tag } from 'lucide-react';
+import { History, FileText, Trash2, Clock, Cpu, AlertCircle, TriangleAlert, ChevronRight, ChevronDown, Search, X, FlaskConical, Layers, Calendar, Tag, ShieldCheck, ShieldAlert, Activity } from 'lucide-react';
 
 export interface HistoryEntry {
   id: string;
@@ -14,6 +14,9 @@ export interface HistoryEntry {
   recipeNames: string[];
   timeRange: { start: string; end: string };
   source: 'backend' | 'client';
+  stability_score?: number;
+  process_success?: boolean;
+  cadence_type?: string;
 }
 
 const STORAGE_KEY = 'slp_upload_history';
@@ -300,6 +303,46 @@ export default function UploadHistory() {
                                   </div>
                                 ))}
                               </div>
+
+                              {/* Health metrics row (backend only) */}
+                              {entry.source === 'backend' && (entry.stability_score !== undefined || entry.process_success !== undefined || entry.cadence_type) && (
+                                <div className="grid grid-cols-3 gap-2">
+                                  {entry.stability_score !== undefined && (
+                                    <div className="bg-secondary/20 rounded-lg px-3 py-2">
+                                      <div className="flex items-center gap-1 mb-1">
+                                        <Activity className="w-3 h-3 text-muted-foreground" />
+                                        <p className="text-[9px] text-muted-foreground uppercase tracking-wider">Stability</p>
+                                      </div>
+                                      <p className={`text-sm font-bold font-mono ${entry.stability_score >= 0.9 ? 'text-success' : entry.stability_score >= 0.7 ? 'text-warning' : 'text-destructive'}`}>
+                                        {(entry.stability_score * 100).toFixed(1)}%
+                                      </p>
+                                      <div className="mt-1 h-1 bg-background/50 rounded-full overflow-hidden">
+                                        <div className={`h-full rounded-full ${entry.stability_score >= 0.9 ? 'bg-success' : entry.stability_score >= 0.7 ? 'bg-warning' : 'bg-destructive'}`} style={{ width: `${entry.stability_score * 100}%` }} />
+                                      </div>
+                                    </div>
+                                  )}
+                                  {entry.process_success !== undefined && (
+                                    <div className={`bg-secondary/20 rounded-lg px-3 py-2 ${!entry.process_success ? 'ring-1 ring-destructive/30' : ''}`}>
+                                      <div className="flex items-center gap-1 mb-1">
+                                        {entry.process_success ? <ShieldCheck className="w-3 h-3 text-success" /> : <ShieldAlert className="w-3 h-3 text-destructive" />}
+                                        <p className="text-[9px] text-muted-foreground uppercase tracking-wider">Outcome</p>
+                                      </div>
+                                      <p className={`text-sm font-bold ${entry.process_success ? 'text-success' : 'text-destructive'}`}>
+                                        {entry.process_success ? 'PASS' : 'FAIL'}
+                                      </p>
+                                    </div>
+                                  )}
+                                  {entry.cadence_type && (
+                                    <div className="bg-secondary/20 rounded-lg px-3 py-2">
+                                      <div className="flex items-center gap-1 mb-1">
+                                        <Clock className="w-3 h-3 text-muted-foreground" />
+                                        <p className="text-[9px] text-muted-foreground uppercase tracking-wider">Cadence</p>
+                                      </div>
+                                      <p className="text-sm font-bold font-mono text-primary">{entry.cadence_type.replace('_', ' ')}</p>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
 
                               {/* Time range */}
                               <div className="space-y-1">

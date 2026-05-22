@@ -1,4 +1,5 @@
 // Log parsing engine - detects format and parses semiconductor tool logs
+import { CMP_WAFER_PARQUET_B64 } from './parquetSample';
 
 export type LogFormat = 'json' | 'xml' | 'csv' | 'syslog' | 'text' | 'hex' | 'keyvalue' | 'kv' | 'parquet' | 'binary';
 
@@ -32,7 +33,8 @@ export interface ParseResult {
   rawContent: string;
   summary: {
     totalEvents: number;
-    equipmentIds: string[];
+    /** @deprecated use toolIds — kept for client-side fallback compatibility */
+    equipmentIds?: string[];
     parameters: string[];
     timeRange: { start: string; end: string };
     alarms: number;
@@ -42,6 +44,11 @@ export interface ParseResult {
     chamberIds: string[];
     recipeNames: string[];
     runIds: string[];
+    // Backend-only summary fields
+    stability_score?: number;
+    process_success?: boolean;
+    cadence?: { medianIntervalMs: number | null; type: string };
+    top_alarm?: string | null;
   };
   rawPreview: string;
   // Fields populated by the backend (not present in client-side fallback)
@@ -697,6 +704,10 @@ Scenario: Gradual temperature drift + duplicate S-block IDs
 2024-07-15 07:30:00,PVD-01,A006,WARNING,,Unknown parameter deviation,ACTIVE,MISSING_FIELD:AlarmCode
 2024-07-15 11:45:00,PVD-01,A007,INFO,EVT_010,Production resume [GAP: 4.4hr],CLEARED,TS_GAP:4.4hr
 2024-07-15 11:43:00,PVD-01,A008,INFO,EVT_009,PM complete [TS REVERSAL],CLEARED,TS_REVERSAL`,
+
+    // base64-encoded real Parquet binary — see parquetSample.ts (CMP wafer, 120 events, FAB_02)
+    'cmp_wafer_01.parquet': CMP_WAFER_PARQUET_B64,
+
 
     'multi_chamber_etch.json': JSON.stringify([
       {

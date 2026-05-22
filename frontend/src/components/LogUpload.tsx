@@ -132,10 +132,29 @@ export default function LogUpload({ onParsed }: LogUploadProps) {
     if (file) handleFile(file);
   }, [handleFile]);
 
-  const loadSample = useCallback((key: string) => {
+  const loadSample = useCallback(async (key: string) => {
+    if (key.endsWith('.parquet')) {
+      const samples = getSampleLogs();
+      const b64 = samples[key];
+      if (!b64 || b64 === '__PARQUET_SAMPLE__') {
+        setStatusMsg('Parquet sample not available.');
+        return;
+      }
+      if (!backendUp) {
+        setStatusMsg('Parquet samples require the backend server. Please start it and try again.');
+        return;
+      }
+      // Decode base64 → binary → File → upload to /api/parse
+      const binaryStr = atob(b64);
+      const bytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+      const file = new File([bytes], key, { type: 'application/octet-stream' });
+      await processViaBackend(file);
+      return;
+    }
     const samples = getSampleLogs();
     processFile(samples[key], key);
-  }, [processFile]);
+  }, [processFile, processViaBackend, backendUp]);
 
   const sampleLogs = getSampleLogs();
 

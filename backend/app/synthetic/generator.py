@@ -193,3 +193,42 @@ def generate_hex() -> str:
     if sample:
         return sample
     return generate_binary().hex(" ")
+
+
+def generate_parquet() -> bytes:
+    """Generate a synthetic Parquet file representing CMP wafer metrology data."""
+    sample_bytes = _read_sample_bytes("cmp_wafer_01.parquet")
+    if sample_bytes:
+        return sample_bytes
+
+    try:
+        import pandas as pd
+        import io
+    except ImportError:
+        return b""
+
+    rows = _records(120)
+    df = pd.DataFrame(
+        [
+            {
+                "timestamp": r["timestamp"],
+                "fab_id": "FAB_02",
+                "tool_id": r["tool_id"],
+                "chamber_id": r["chamber_id"],
+                "lot_id": r["lot_id"],
+                "wafer_id": r["wafer_id"],
+                "recipe_name": r["recipe_name"],
+                "recipe_step": r["recipe_step"],
+                "event_type": r["event_type"],
+                "parameter": r["parameter"],
+                "value": str(r["value"]),
+                "unit": r["unit"],
+                "alarm_code": r["alarm_code"],
+                "severity": r["severity"],
+            }
+            for r in rows
+        ]
+    )
+    buf = io.BytesIO()
+    df.to_parquet(buf, index=False, engine="pyarrow")
+    return buf.getvalue()

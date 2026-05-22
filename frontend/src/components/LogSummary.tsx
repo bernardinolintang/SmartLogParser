@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { FileText, Clock, Cpu, AlertCircle, AlertTriangle, Hash, Server, MonitorSmartphone, Copy, CheckCircle } from 'lucide-react';
+import { FileText, Clock, Cpu, AlertCircle, AlertTriangle, Hash, Server, MonitorSmartphone, Copy, CheckCircle, ShieldCheck, ShieldAlert, Activity } from 'lucide-react';
 import { useState } from 'react';
 import type { ParseResult, LogFormat } from '@/lib/logParser';
 
@@ -101,7 +101,7 @@ export default function LogSummary({ result, fileName }: LogSummaryProps) {
         <div className="bg-background/50 rounded-lg p-3 flex items-center gap-2">
           <Cpu className="w-4 h-4 text-muted-foreground" />
           <div>
-            <p className="text-lg font-bold text-foreground">{result.summary.equipmentIds.length}</p>
+            <p className="text-lg font-bold text-foreground">{(result.summary.toolIds ?? result.summary.equipmentIds ?? []).length}</p>
             <p className="text-xs text-muted-foreground">Equipment</p>
           </div>
         </div>
@@ -120,6 +120,79 @@ export default function LogSummary({ result, fileName }: LogSummaryProps) {
           </div>
         </div>
       </div>
+
+      {/* Backend health metrics: stability score, process outcome, cadence */}
+      {isBackend && (result.summary.stability_score !== undefined || result.summary.process_success !== undefined || result.summary.cadence) && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {result.summary.stability_score !== undefined && (
+            <div className="bg-background/50 rounded-lg p-3">
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-xs text-muted-foreground">Stability Score</p>
+                <Activity className="w-3.5 h-3.5 text-muted-foreground" />
+              </div>
+              <div className="flex items-end gap-2">
+                <p className={`text-2xl font-bold font-mono ${
+                  result.summary.stability_score >= 0.9 ? 'text-success' :
+                  result.summary.stability_score >= 0.7 ? 'text-warning' : 'text-destructive'
+                }`}>
+                  {(result.summary.stability_score * 100).toFixed(1)}%
+                </p>
+              </div>
+              <div className="mt-1.5 h-1.5 bg-background rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    result.summary.stability_score >= 0.9 ? 'bg-success' :
+                    result.summary.stability_score >= 0.7 ? 'bg-warning' : 'bg-destructive'
+                  }`}
+                  style={{ width: `${result.summary.stability_score * 100}%` }}
+                />
+              </div>
+              <p className="text-[10px] text-muted-foreground mt-1">
+                1 − (alarms + warnings) / total
+              </p>
+            </div>
+          )}
+
+          {result.summary.process_success !== undefined && (
+            <div className={`bg-background/50 rounded-lg p-3 ${result.summary.process_success ? '' : 'ring-1 ring-destructive/30'}`}>
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-xs text-muted-foreground">Process Outcome</p>
+                {result.summary.process_success
+                  ? <ShieldCheck className="w-3.5 h-3.5 text-success" />
+                  : <ShieldAlert className="w-3.5 h-3.5 text-destructive" />
+                }
+              </div>
+              <p className={`text-base font-bold ${result.summary.process_success ? 'text-success' : 'text-destructive'}`}>
+                {result.summary.process_success ? 'PASS' : 'FAIL'}
+              </p>
+              <p className="text-[10px] text-muted-foreground mt-1">
+                {result.summary.process_success
+                  ? 'Zero alarms & parse errors'
+                  : 'Alarms or parse failures present'}
+              </p>
+            </div>
+          )}
+
+          {result.summary.cadence && (
+            <div className="bg-background/50 rounded-lg p-3">
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-xs text-muted-foreground">Cadence Class</p>
+                <Clock className="w-3.5 h-3.5 text-muted-foreground" />
+              </div>
+              <p className="text-base font-bold font-mono text-primary">
+                {result.summary.cadence.type.replace('_', ' ')}
+              </p>
+              {result.summary.cadence.medianIntervalMs !== null && (
+                <p className="text-[10px] text-muted-foreground mt-1">
+                  median gap: {result.summary.cadence.medianIntervalMs >= 1000
+                    ? `${(result.summary.cadence.medianIntervalMs / 1000).toFixed(1)} s`
+                    : `${result.summary.cadence.medianIntervalMs} ms`}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Backend extra stats */}
       {isBackend && (result.duplicates_dropped !== undefined || result.failed_event_count !== undefined) && (
