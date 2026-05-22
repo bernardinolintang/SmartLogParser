@@ -70,37 +70,47 @@ def index_events_to_elastic(
     return {"indexed": indexed, "failed": failed, "index": idx}
 
 
-def pull_logs_from_elastic(tool_id: str, since_minutes: int = 60):
+def pull_logs_from_elastic(tool_id: str, since_minutes: int | None = None):
     """
-    Pull logs from Elasticsearch for a given tool_id.
-    Only fetches logs newer than `since_minutes` to avoid re-processing.
-    Falls back to mock data if Elasticsearch is unreachable or index is empty.
+    Pull logs from Elasticsearch for a given tool_id (or equipment_id).
+
+    Searches both `tool_id` and `equipment_id` fields so it works regardless
+    of which field name was used when the document was indexed.
+    No time-window filter is applied by default so historical data is included.
+    Falls back to mock data only if Elasticsearch is unreachable.
     """
     try:
         es = get_client()
 
+        # Match either tool_id or equipment_id — whichever field the docs use
+        should_clauses = [
+            {"match": {"tool_id": tool_id}},
+            {"match": {"equipment_id": tool_id}},
+        ]
+
+        bool_query: dict = {
+            "should": should_clauses,
+            "minimum_should_match": 1,
+        }
+
+        if since_minutes is not None:
+            bool_query["filter"] = {
+                "range": {"@timestamp": {"gte": f"now-{since_minutes}m"}}
+            }
+
         query = {
-            "query": {
-                "bool": {
-                    "must": {"match": {"tool_id": tool_id}},
-                    "filter": {
-                        "range": {
-                            "@timestamp": {"gte": f"now-{since_minutes}m"}
-                        }
-                    },
-                }
-            },
+            "query": {"bool": bool_query},
             "sort": [{"@timestamp": {"order": "asc"}}],
         }
 
-        res = es.search(index=settings.elastic_index, body=query, size=100)
+        res = es.search(index=settings.elastic_index, body=query, size=500)
         logs = [hit["_source"] for hit in res["hits"]["hits"]]
 
         if not logs:
-            logging.info(f"Elastic connected but no recent logs for {tool_id} (last {since_minutes}m). Using mock logs.")
+            logging.info(f"Elastic connected but found 0 docs for tool_id/equipment_id={tool_id!r}. Using mock logs.")
             return get_mock_logs(tool_id)
 
-        logging.info(f"Retrieved {len(logs)} logs for tool_id={tool_id} from last {since_minutes}m")
+        logging.info(f"Retrieved {len(logs)} docs for tool_id/equipment_id={tool_id!r}")
         return logs
 
     except Exception as e:
