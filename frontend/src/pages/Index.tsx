@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import {
   Cpu, Upload, Table, BarChart3, FileText, GitCompare, ShieldAlert,
   AlertCircle, TrendingUp, Layers, Star, Heart, Radio, FileCode, Map,
-  ChevronLeft, Menu, History, User, X
+  ChevronLeft, Menu, History, User, X, PieChart
 } from 'lucide-react';
 import LogUpload from '@/components/LogUpload';
 import LogSummary from '@/components/LogSummary';
@@ -27,12 +27,13 @@ import RawLogViewer from '@/components/RawLogViewer';
 import ArchitectureDiagram from '@/components/ArchitectureDiagram';
 import UploadHistory, { saveToHistory, loadHistory } from '@/components/UploadHistory';
 import ProfilePage from '@/components/ProfilePage';
+import BIDashboard from '@/components/BIDashboard';
 import { useStreaming } from '@/contexts/StreamingContext';
 import type { ParseResult, ParsedEvent } from '@/lib/logParser';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8001';
 
-type Tab = 'upload' | 'overview' | 'table' | 'analytics' | 'trends' | 'timeline' | 'alarms' | 'anomaly' | 'golden' | 'health' | 'streaming' | 'raw' | 'report' | 'compare' | 'architecture' | 'history' | 'profile';
+type Tab = 'upload' | 'overview' | 'table' | 'analytics' | 'trends' | 'timeline' | 'alarms' | 'anomaly' | 'golden' | 'health' | 'streaming' | 'raw' | 'report' | 'compare' | 'architecture' | 'history' | 'profile' | 'bi';
 
 function getProfileData() {
   try {
@@ -178,13 +179,14 @@ const Index = () => {
     { id: 'alarms', label: 'Alarms', icon: AlertCircle, requiresResult: true, group: 'Investigate' },
     { id: 'anomaly', label: 'Anomaly', icon: ShieldAlert, requiresResult: true, group: 'Investigate' },
     { id: 'golden', label: 'Golden Run', icon: Star, requiresResult: true, group: 'Investigate' },
+    { id: 'bi', label: 'BI Dashboard', icon: PieChart, group: 'Business Intelligence' },
     { id: 'raw', label: 'Raw Log', icon: FileCode, requiresResult: true, group: 'Tools' },
     { id: 'report', label: 'Report', icon: FileText, requiresResult: true, group: 'Tools' },
     { id: 'compare', label: 'Compare', icon: GitCompare, group: 'Tools' },
     { id: 'architecture', label: 'Architecture', icon: Map, group: 'Tools' },
   ];
 
-  const groups = ['Ingest', 'Monitor', 'Analyze', 'Investigate', 'Tools'];
+  const groups = ['Ingest', 'Monitor', 'Analyze', 'Investigate', 'Business Intelligence', 'Tools'];
 
   return (
     <div className="h-screen bg-background grid-bg flex overflow-hidden">
@@ -597,6 +599,12 @@ const Index = () => {
                   </p>
                 </div>
                 <CrossVendorCompare />
+              </motion.div>
+            )}
+
+            {activeTab === 'bi' && (
+              <motion.div key="bi" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-6">
+                <BIDashboard />
               </motion.div>
             )}
 

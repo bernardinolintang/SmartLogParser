@@ -44,3 +44,5 @@ Micron @ AISG National AI Student Challenge.pdf
 
 # Database
 smart_log_parser.db
+# BI exports (derived data, regenerate with scripts/export_bi_data.py)
+bi_exports/
