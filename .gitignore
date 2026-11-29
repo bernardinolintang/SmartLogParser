@@ -46,3 +46,8 @@ Micron @ AISG National AI Student Challenge.pdf
 smart_log_parser.db
 # BI exports (derived data, regenerate with scripts/export_bi_data.py)
 bi_exports/
+
+# Personal interview prep (keep out of the public repo)
+SmartLogParser_Interview_Prep.md
+SmartLogParser_Interview_Prep.pdf
+make_pdf.py
