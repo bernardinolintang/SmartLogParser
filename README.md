@@ -1,18 +1,20 @@
-# Smart Semiconductor Tool Log Parser
+# SmartLogParser
 
-A full-stack observability platform that transforms heterogeneous semiconductor equipment logs into structured machine events for analytics, process monitoring, and engineering investigation.
+Semiconductor tools produce logs in many different formats, and engineers cannot read them by hand at scale. SmartLogParser takes those logs, works out the format, parses them into one clean schema, and shows the results on a dashboard.
+
+We built this for the Micron x AI Singapore National AI Student Challenge and got **2nd Place out of 17 teams**.
+
+**Live demo:** [smart-log-parser.vercel.app](https://smart-log-parser.vercel.app)
 
 ```
-raw logs → format detection → parsing → normalization → validation → structured events → dashboards
+raw logs -> format detection -> parsing -> normalisation -> validation -> structured events -> dashboards
 ```
-
-**Live demo:** [https://smart-log-parser.vercel.app](https://smart-log-parser.vercel.app)
 
 ---
 
-## Quick Start (Recommended — Docker)
+## Quick Start (Recommended - Docker)
 
-**Prerequisites:** Install [Docker](https://www.docker.com) — one time only, works on Windows, Mac, and Linux.
+**Prerequisites:** Install [Docker](https://www.docker.com) - one time only, works on Windows, Mac, and Linux.
 
 ### First time
 
@@ -21,7 +23,7 @@ raw logs → format detection → parsing → normalization → validation → s
 setup.bat       # Windows
 ```
 
-Downloads the AI model (~10–20 min on first run, cached after that).
+Downloads the AI model (~10-20 min on first run, cached after that).
 
 ### Every time after
 
@@ -40,12 +42,12 @@ docker compose down    # to stop
 | Service | Port | Description |
 |---------|------|-------------|
 | Frontend | 8080 | React dashboard |
-| Backend | 8001 | FastAPI — parse, store, query |
+| Backend | 8001 | FastAPI - parse, store, query |
 | Elasticsearch | 9200 | Fab log storage and upstream indexing |
 | Kibana | 5601 | Log search & visualisation UI |
 | Grafana | 3030 | Metrics dashboards (PostgreSQL / BI API) |
-| Ollama | 11434 | Local AI — no data leaves your machine |
-| Logstash | — | Optional fab-to-backend forwarding pipeline |
+| Ollama | 11434 | Local AI - no data leaves your machine |
+| Logstash | - | Optional fab-to-backend forwarding pipeline |
 
 ### Production vs Development
 
@@ -63,7 +65,7 @@ Copy `.env.example` to `.env` to configure.
 Requirements: Node.js 18+, Python 3.11+
 
 ```sh
-cp .env.example .env       # then edit — set GROQ_API_KEY at minimum
+cp .env.example .env       # then edit - set GROQ_API_KEY at minimum
 npm install
 npm --prefix frontend install
 cd backend && pip install -r requirements.txt && cd ..
